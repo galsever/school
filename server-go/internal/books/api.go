@@ -504,7 +504,7 @@ func (b *Books) readTool(ctx context.Context, a core.Args) ([]core.Content, erro
 				break
 			}
 		}
-		last = max(first, next-1)
+		last = min(max(first, next-1), len(labels)) // the next entry may lie past the last page
 	case pages != "":
 		x, y, _ := strings.Cut(pages, "-")
 		if pyStrip(x) == "" {

@@ -438,6 +438,16 @@ func TestMCPTools(t *testing.T) {
 	if _, err := callTool(t, b, "books_read", core.Args{"book_id": 14478, "chapter": "Anhang"}); core.ToolText(err) != "Chapter 'Anhang' starts after the last page (pages run U1 … 2)" {
 		t.Fatal(err)
 	}
+	// the next entry past the last page: the chapter ends at the last page (was a read past the end)
+	m.Toc = []TocItem{{"1 Kosten", 3}, {"2 Anhang", 72}}
+	if err := b.writeMeta(m); err != nil {
+		t.Fatal(err)
+	}
+	out = nil
+	mustTool(t, b, "books_read", core.Args{"book_id": 14478, "chapter": "1"}, &out)
+	if out["pages"] != "2-2" || !strings.Contains(out["text"].(string), "--- page 2 ---") || out["capped"] != nil {
+		t.Fatalf("chapter past the end %v", out)
+	}
 	var hits map[string]any
 	mustTool(t, b, "books_search", core.Args{"query": "Kosten"}, &hits)
 	list := hits["hits"].([]any)
