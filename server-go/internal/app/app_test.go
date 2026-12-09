@@ -233,3 +233,32 @@ func TestToolErrorsAreResults(t *testing.T) {
 	_ = io.Discard
 	_ = bytes.MinRead
 }
+
+// TestRoutesMatchPython: every FastAPI route (testdata/python-routes.json) has a Go route, not the website fallback.
+func TestRoutesMatchPython(t *testing.T) {
+	s, _ := newApp(t, "none")
+	raw, err := os.ReadFile("testdata/python-routes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes [][2]string
+	if err := json.Unmarshal(raw, &routes); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range routes {
+		path := r[1]
+		for _, seg := range []string{"{conv}", "{item_id}", "{team_id}", "{channel_id}", "{drive}", "{item}", "{class_id}", "{aid}", "{rid}", "{mid}", "{day}", "{name}", "{uid}", "{book_id}", "{id}", "{file_id}"} {
+			path = strings.ReplaceAll(path, seg, "x1234567890")
+		}
+		path = strings.NewReplacer("{course_id}", "1", "{cmid}", "1", "{n}", "1", "{n}.svg", "1.svg").Replace(path)
+		if strings.Contains(path, "{") {
+			t.Errorf("unknown path parameter in %s", r[1])
+			continue
+		}
+		req := httptest.NewRequest(r[0], path, nil)
+		_, pattern := s.Mux.Handler(req)
+		if pattern == "" || pattern == "/" {
+			t.Errorf("no Go route for %s %s", r[0], r[1])
+		}
+	}
+}

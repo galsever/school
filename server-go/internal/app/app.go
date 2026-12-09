@@ -49,6 +49,7 @@ type Options struct {
 // Server is the whole app.
 type Server struct {
 	Handler http.Handler
+	Mux     *http.ServeMux
 	Kit     *mcpkit.Kit
 	Tools   []core.Tool
 	Teams   *teams.Area
@@ -145,7 +146,7 @@ func New(cfg *core.Config, opt Options) (*Server, error) {
 	mux.Handle("/.well-known/oauth-protected-resource", inner)
 	mux.Handle("/", spa(cfg.WebDir))
 
-	return &Server{Handler: canonical(cfg, mux), Kit: kit, Tools: tools, Teams: t, Deps: d}, nil
+	return &Server{Handler: canonical(cfg, mux), Mux: mux, Kit: kit, Tools: tools, Teams: t, Deps: d}, nil
 }
 
 // newKit is mcpkit on /api/mcp: Pocket ID tokens for this resource, plus the old MCP token (calbot) as legacy token.
