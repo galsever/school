@@ -153,6 +153,8 @@ Errors: 409 `books_not_connected`, 404 / 400 / 502 `books`.
 
 `POST /api/mcp`: MCP over streamable HTTP (stateless JSON-RPC), bearer token from `DATA_DIR/mcp-token`. Not behind the Pocket ID gate (personal-infra `apps/school-hub/mcp-route.yaml`), tailnet only.
 
+Go server (`server-go`): the same endpoint through mcpkit. A caller without a token gets 401 with `WWW-Authenticate: Bearer resource_metadata=...`; `GET /.well-known/oauth-protected-resource/api/mcp` names the issuer (Pocket ID), whose access tokens must carry `aud` = `https://school.galsever.com/api/mcp` and the caller must be in group `personal`. The token in `DATA_DIR/mcp-token` still works (legacy, calbot). Answers are JSON (no SSE). Tool annotations: read tools `readOnlyHint`, the writes `destructiveHint` false or true (sends, submit, turn in, vote, removals).
+
 | Area | Tools |
 |---|---|
 | Chats | `list_chats`, `read_messages`, `send_message` |
