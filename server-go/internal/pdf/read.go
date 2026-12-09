@@ -86,7 +86,9 @@ type Reader struct {
 	trailerptr objptr
 	key        []byte
 	useAES     bool
-	lim        *limiter // nil: no limits (NewReaderLimited)
+	lim        *limiter           // nil: no limits (NewReaderLimited)
+	objStms    map[objptr]*objStm // nil value: being loaded
+	depth      int                // nesting of resolve
 }
 
 type xref struct {
@@ -168,7 +170,7 @@ func newReader(f io.ReaderAt, size int64, pw func() string, lim *limiter) (r *Re
 		lim: lim,
 	}
 	pos := end - endChunk + int64(i)
-	b := newBuffer(io.NewSectionReader(f, pos, end-pos), pos)
+	b := r.newBuffer(io.NewSectionReader(f, pos, end-pos), pos)
 	if b.readToken() != keyword("startxref") {
 		return nil, fmt.Errorf("malformed PDF file: missing startxref")
 	}
@@ -176,7 +178,7 @@ func newReader(f io.ReaderAt, size int64, pw func() string, lim *limiter) (r *Re
 	if !ok {
 		return nil, fmt.Errorf("malformed PDF file: startxref not followed by integer")
 	}
-	b = newBuffer(io.NewSectionReader(r.f, startxref, r.end-startxref), startxref)
+	b = r.newBuffer(io.NewSectionReader(r.f, startxref, r.end-startxref), startxref)
 	xref, trailerptr, trailer, err := readXref(r, b)
 	if err != nil {
 		return nil, err
@@ -204,6 +206,15 @@ func newReader(f io.ReaderAt, size int64, pw func() string, lim *limiter) (r *Re
 		}
 	}
 	return nil, err
+}
+
+// newBuffer is a buffer whose structural caps report to the file's limits.
+func (r *Reader) newBuffer(rd io.Reader, offset int64) *buffer {
+	b := newBuffer(rd, offset)
+	if r != nil {
+		b.lim = r.lim
+	}
+	return b
 }
 
 // Trailer returns the file's Trailer value.
@@ -238,7 +249,7 @@ func readPrevXrefs(r *Reader, first object, parse func(b *buffer) (object, error
 			return fmt.Errorf("malformed PDF: loop in the xref Prev chain")
 		}
 		seen[off] = true
-		b := newBuffer(io.NewSectionReader(r.f, off, r.end-off), off)
+		b := r.newBuffer(io.NewSectionReader(r.f, off, r.end-off), off)
 		next, err := parse(b)
 		if err != nil {
 			return err
@@ -265,6 +276,9 @@ func readXrefStream(r *Reader, b *buffer) ([]xref, objptr, dict, error) {
 	size, ok := strm.hdr["Size"].(int64)
 	if !ok {
 		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref stream missing Size")
+	}
+	if size < 0 || size > maxXrefEntries {
+		return nil, objptr{}, nil, fmt.Errorf("malformed PDF: xref stream Size %d", size)
 	}
 	table := make([]xref, size)
 
@@ -394,6 +408,9 @@ func decodeInt(b []byte) int {
 func ensureXrefLen(table []xref, x int) []xref {
 	if x < len(table) {
 		return table
+	}
+	if x < 0 || x >= maxXrefEntries {
+		panic(fmt.Errorf("malformed PDF: xref entry %d out of range", x))
 	}
 	return append(table, make([]xref, x-len(table)+1)...)
 }
@@ -754,6 +771,13 @@ func (v Value) Len() int {
 
 func (r *Reader) resolve(parent objptr, x interface{}) Value {
 	if ptr, ok := x.(objptr); ok {
+		// an indirect object whose reading needs itself again (a /Length inside its own object stream, ...)
+		// recursed until the goroutine stack overflowed, which no recover catches
+		if r.depth++; r.depth > 64 {
+			r.depth--
+			panic("indirect objects nested too deep")
+		}
+		defer func() { r.depth-- }()
 		if ptr.id >= uint32(len(r.xref)) {
 			return Value{}
 		}
@@ -763,43 +787,9 @@ func (r *Reader) resolve(parent objptr, x interface{}) Value {
 		}
 		var obj object
 		if xref.inStream {
-			strm := r.resolve(parent, xref.stream)
-			hops := 0
-		Search:
-			for {
-				if hops++; hops > 100 {
-					panic("object stream Extends chain too long")
-				}
-				if strm.Kind() != Stream {
-					panic("not a stream")
-				}
-				if strm.Key("Type").Name() != "ObjStm" {
-					panic("not an object stream")
-				}
-				n := int(strm.Key("N").Int64())
-				first := strm.Key("First").Int64()
-				if first == 0 {
-					panic("missing First")
-				}
-				b := newBuffer(strm.Reader(), 0)
-				b.allowEOF = true
-				for i := 0; i < n; i++ {
-					id, _ := b.readToken().(int64)
-					off, _ := b.readToken().(int64)
-					if uint32(id) == ptr.id {
-						b.seekForward(first + off)
-						x = b.readObject()
-						break Search
-					}
-				}
-				ext := strm.Key("Extends")
-				if ext.Kind() != Stream {
-					panic("cannot find object in stream")
-				}
-				strm = ext
-			}
+			x = r.objectInStream(parent, ptr, xref.stream)
 		} else {
-			b := newBuffer(io.NewSectionReader(r.f, xref.offset, r.end-xref.offset), xref.offset)
+			b := r.newBuffer(io.NewSectionReader(r.f, xref.offset, r.end-xref.offset), xref.offset)
 			b.key = r.key
 			b.useAES = r.useAES
 			obj = b.readObject()
@@ -823,6 +813,100 @@ func (r *Reader) resolve(parent objptr, x interface{}) Value {
 		return Value{r, parent, x}
 	default:
 		panic(fmt.Errorf("unexpected value type %T in resolve", x))
+	}
+}
+
+// objStm is one decompressed object stream: its data after /First and the offset of each object in it.
+type objStm struct {
+	data    []byte
+	offs    map[uint32]int64
+	extends objptr
+	hasExt  bool
+}
+
+// loadObjStm decompresses an object stream once per Reader (a stream of many objects was decompressed again
+// for every object read from it).
+func (r *Reader) loadObjStm(strm Value) *objStm {
+	if strm.Kind() != Stream {
+		panic("not a stream")
+	}
+	if strm.ptr != (objptr{}) {
+		if c, ok := r.objStms[strm.ptr]; ok {
+			if c == nil { // its own /Length or /First lives in it
+				panic("object stream refers to itself")
+			}
+			return c
+		}
+		if r.objStms == nil {
+			r.objStms = map[objptr]*objStm{}
+		}
+		r.objStms[strm.ptr] = nil // in progress
+		defer func() {
+			if c := r.objStms[strm.ptr]; c == nil {
+				delete(r.objStms, strm.ptr)
+			}
+		}()
+	}
+	if strm.Key("Type").Name() != "ObjStm" {
+		panic("not an object stream")
+	}
+	n := int(strm.Key("N").Int64())
+	first := strm.Key("First").Int64()
+	if first <= 0 {
+		panic("missing First")
+	}
+	data, err := io.ReadAll(strm.Reader())
+	if err != nil {
+		if e := r.LimitErr(); e != nil {
+			panic(e)
+		}
+		panic(fmt.Errorf("reading object stream: %v", err))
+	}
+	if first > int64(len(data)) {
+		panic("object stream First past its data")
+	}
+	c := &objStm{data: data[first:], offs: map[uint32]int64{}}
+	b := r.newBuffer(bytes.NewReader(data[:first]), 0)
+	b.allowEOF = true
+	b.allowObjptr = false
+	for i := 0; i < n && !b.eof; i++ {
+		id, ok1 := b.readToken().(int64)
+		off, ok2 := b.readToken().(int64)
+		if !ok1 || !ok2 {
+			break
+		}
+		if _, dup := c.offs[uint32(id)]; !dup && off >= 0 && off < int64(len(c.data)) {
+			c.offs[uint32(id)] = off
+		}
+	}
+	if ext := strm.data.(stream).hdr["Extends"]; ext != nil {
+		if p, ok := ext.(objptr); ok {
+			c.extends, c.hasExt = p, true
+		}
+	}
+	if strm.ptr != (objptr{}) {
+		r.objStms[strm.ptr] = c
+	}
+	return c
+}
+
+// objectInStream reads object ptr from the object stream at sptr (following /Extends).
+func (r *Reader) objectInStream(parent, ptr, sptr objptr) object {
+	strm := r.resolve(parent, sptr)
+	for hops := 0; ; hops++ {
+		if hops > 100 {
+			panic("object stream Extends chain too long")
+		}
+		c := r.loadObjStm(strm)
+		if off, ok := c.offs[ptr.id]; ok {
+			b := r.newBuffer(bytes.NewReader(c.data[off:]), 0)
+			b.allowEOF = true
+			return b.readObject()
+		}
+		if !c.hasExt {
+			panic("cannot find object in stream")
+		}
+		strm = r.resolve(strm.ptr, c.extends)
 	}
 }
 
@@ -892,6 +976,12 @@ func applyFilter(rd io.Reader, name string, param Value) io.Reader {
 			return zr
 		}
 		columns := param.Key("Columns").Int64()
+		if param.Key("Columns").Kind() == Null {
+			columns = 1
+		}
+		if columns <= 0 || columns > maxColumns {
+			panic(fmt.Errorf("malformed PDF: predictor Columns %d", columns))
+		}
 		switch pred.Int64() {
 		default:
 			if DebugOn {

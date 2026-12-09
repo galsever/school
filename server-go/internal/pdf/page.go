@@ -164,6 +164,36 @@ func (p Page) fontCache() map[string]*Font {
 	return fonts
 }
 
+// FontCache holds parsed fonts over the pages of one file, keyed by the font object (an indirect font) or by
+// the object that holds the page's Resources plus the name (a direct one), so /F1 of one page is never used
+// for a different /F1 of another page.
+type FontCache map[fontKey]*Font
+
+type fontKey struct {
+	ptr  objptr
+	name string
+}
+
+// FontsCached is fontCache with the parsed fonts shared through c.
+func (p Page) FontsCached(c FontCache) map[string]*Font {
+	fonts := make(map[string]*Font)
+	dict := p.Resources().Key("Font")
+	for _, name := range dict.Keys() {
+		v := dict.Key(name)
+		k := fontKey{ptr: v.ptr, name: name}
+		if f, ok := c[k]; ok && v.ptr != (objptr{}) {
+			fonts[name] = f
+			continue
+		}
+		f := &Font{V: v}
+		if v.ptr != (objptr{}) {
+			c[k] = f
+		}
+		fonts[name] = f
+	}
+	return fonts
+}
+
 // A Font represent a font in a PDF file.
 // The methods interpret a Font dictionary stored in V.
 type Font struct {
@@ -239,7 +269,7 @@ func (f Font) getEncoder() TextEncoding {
 			return &nopEncoder{}
 		}
 	case Dict:
-		return &dictEncoder{enc.Key("Differences")}
+		return &dictEncoder{v: enc.Key("Differences")}
 	case Null:
 		return f.charmapEncoding()
 	default:
@@ -264,13 +294,14 @@ func (f *Font) charmapEncoding() TextEncoding {
 }
 
 type dictEncoder struct {
-	v Value
+	v     Value
+	table *[256]rune // built once from v (was a walk of the whole Differences array per character)
 }
 
 func (e *dictEncoder) Decode(raw string) (text string) {
-	r := make([]rune, 0, len(raw))
-	for i := 0; i < len(raw); i++ {
-		ch := rune(raw[i])
+	if e.table == nil {
+		var t [256]rune
+		var set [256]bool
 		n := -1
 		for j := 0; j < e.v.Len(); j++ {
 			x := e.v.Index(j)
@@ -279,17 +310,24 @@ func (e *dictEncoder) Decode(raw string) (text string) {
 				continue
 			}
 			if x.Kind() == Name {
-				if int(raw[i]) == n {
-					r := nameToRune[x.Name()]
-					if r != 0 {
-						ch = r
-						break
+				if n >= 0 && n < 256 && !set[n] {
+					if r := nameToRune[x.Name()]; r != 0 {
+						t[n], set[n] = r, true
 					}
 				}
 				n++
 			}
 		}
-		r = append(r, ch)
+		for i := range t {
+			if !set[i] {
+				t[i] = rune(i)
+			}
+		}
+		e.table = &t
+	}
+	r := make([]rune, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		r = append(r, e.table[raw[i]])
 	}
 	return string(r)
 }
@@ -332,11 +370,6 @@ type byteRange struct {
 	high string
 }
 
-type bfchar struct {
-	orig string
-	repl string
-}
-
 type bfrange struct {
 	lo  string
 	hi  string
@@ -346,23 +379,29 @@ type bfrange struct {
 type cmap struct {
 	space   [4][]byteRange // codespace range
 	bfrange []bfrange
-	bfchar  []bfchar
+	bfchar  map[string]string // first mapping of a code wins (was a list scanned per character)
+	entries int
+	lim     *limiter
 }
 
 func (m *cmap) Decode(raw string) (text string) {
 	var r []rune
+	steps := 0
 Parse:
 	for len(raw) > 0 {
+		if steps++; steps&1023 == 0 && m.lim != nil {
+			if err := m.lim.check(); err != nil {
+				panic(err)
+			}
+		}
 		for n := 1; n <= 4 && n <= len(raw); n++ { // number of digits in character replacement (1-4 possible)
 			for _, space := range m.space[n-1] { // find matching codespace Ranges for number of digits
 				if space.low <= raw[:n] && raw[:n] <= space.high { // see if value is in range
 					text := raw[:n]
 					raw = raw[n:]
-					for _, bfchar := range m.bfchar { // check for matching bfchar
-						if len(bfchar.orig) == n && bfchar.orig == text {
-							r = append(r, []rune(utf16Decode(bfchar.repl))...)
-							continue Parse
-						}
+					if repl, ok := m.bfchar[text]; ok { // check for matching bfchar
+						r = append(r, []rune(utf16Decode(repl))...)
+						continue Parse
 					}
 					for _, bfrange := range m.bfrange { // check for matching bfrange
 						if len(bfrange.lo) == n && bfrange.lo <= text && text <= bfrange.hi {
@@ -410,8 +449,21 @@ Parse:
 
 func readCmap(toUnicode Value) *cmap {
 	n := -1
-	var m cmap
+	m := cmap{bfchar: map[string]string{}, lim: toUnicode.r.limits()}
 	ok := true
+	// count is the n of a begin... block: at most what is on the stack (a huge count with an empty stack
+	// looped without end) and at most what is left of maxCmapEntries.
+	count := func(stk *Stack, per int) int {
+		c := n
+		if c > stk.Len()/per {
+			c = stk.Len() / per
+		}
+		if c > maxCmapEntries-m.entries {
+			c = max(maxCmapEntries-m.entries, 0)
+		}
+		m.entries += c
+		return c
+	}
 	Interpret(toUnicode, func(stk *Stack, op string) {
 		if !ok {
 			return
@@ -435,7 +487,7 @@ func readCmap(toUnicode Value) *cmap {
 				ok = false
 				return
 			}
-			for i := 0; i < n; i++ {
+			for i, c := 0, count(stk, 2); i < c; i++ {
 				hi, lo := stk.Pop().RawString(), stk.Pop().RawString()
 				if len(lo) == 0 || len(lo) != len(hi) {
 					if DebugOn {
@@ -453,9 +505,11 @@ func readCmap(toUnicode Value) *cmap {
 			if n < 0 {
 				panic("missing beginbfchar")
 			}
-			for i := 0; i < n; i++ {
+			for i, c := 0, count(stk, 2); i < c; i++ {
 				repl, orig := stk.Pop().RawString(), stk.Pop().RawString()
-				m.bfchar = append(m.bfchar, bfchar{orig, repl})
+				if _, dup := m.bfchar[orig]; !dup && orig != "" {
+					m.bfchar[orig] = repl
+				}
 			}
 		case "beginbfrange":
 			n = int(stk.Pop().Int64())
@@ -463,7 +517,7 @@ func readCmap(toUnicode Value) *cmap {
 			if n < 0 {
 				panic("missing beginbfrange")
 			}
-			for i := 0; i < n; i++ {
+			for i, c := 0, count(stk, 3); i < c; i++ {
 				dst, srcHi, srcLo := stk.Pop(), stk.Pop().RawString(), stk.Pop().RawString()
 				m.bfrange = append(m.bfrange, bfrange{srcLo, srcHi, dst})
 			}

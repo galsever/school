@@ -85,7 +85,8 @@ cd web && npm install && npm run dev   # proxies /api to 127.0.0.1:8000
 descriptions, input schemas, answers), same files in `/data`, so a switch and a rollback need no data change.
 
 - Layout: `cmd/school` (main), `internal/core` (config, errors, Python style JSON, tool type, signed links, upload store,
-  PDF text), `internal/app` (routes, app login, canonical host, website, MCP), `internal/teams` (Microsoft login, chats,
+  PDF text: parsed in a child process `school pdftext` with a 256 MB data limit, 20 s kill, capped output and at most
+  2 at once), `internal/app` (routes, app login, canonical host, website, MCP), `internal/teams` (Microsoft login, chats,
   teams, files, assignments, mail), `internal/prefs`, `internal/absences` (WebUntis, absences, letter, timetable),
   `internal/moodle`, `internal/books`.
 - MCP at `/api/mcp` through mcpkit: OAuth access tokens of Pocket ID for `MCPKIT_RESOURCE` (default

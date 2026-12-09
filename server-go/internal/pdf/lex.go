@@ -51,7 +51,8 @@ type buffer struct {
 	key         []byte
 	useAES      bool
 	objptr      objptr
-	depth       int // current object nesting depth
+	depth       int      // current object nesting depth
+	lim         *limiter // nil: caps are plain parse errors
 }
 
 // newBuffer returns a new buffer reading from r at the given offset.
@@ -210,9 +211,17 @@ func (b *buffer) readHexString() token {
 			break
 		}
 		tmp = append(tmp, byte(x))
+		if len(tmp) > maxTokenBytes {
+			b.tooLong()
+		}
 	}
 	b.tmp = tmp
 	return string(tmp)
+}
+
+// tooLong fails a token over maxTokenBytes.
+func (b *buffer) tooLong() {
+	limitErr(b.lim, "token longer than %d bytes", maxTokenBytes)
 }
 
 func unhex(b byte) int {
@@ -232,6 +241,9 @@ func (b *buffer) readLiteralString() token {
 	depth := 1
 Loop:
 	for !b.eof {
+		if len(tmp) > maxTokenBytes {
+			b.tooLong()
+		}
 		c := b.readByte()
 		switch c {
 		default:
@@ -306,6 +318,9 @@ func (b *buffer) readName() token {
 			continue
 		}
 		tmp = append(tmp, c)
+		if len(tmp) > maxTokenBytes {
+			b.tooLong()
+		}
 	}
 	b.tmp = tmp
 	return name(string(tmp))
@@ -320,6 +335,9 @@ func (b *buffer) readKeyword() token {
 			break
 		}
 		tmp = append(tmp, c)
+		if len(tmp) > maxTokenBytes {
+			b.tooLong()
+		}
 	}
 	b.tmp = tmp
 	s := string(tmp)
@@ -488,6 +506,9 @@ func (b *buffer) readArray() object {
 		if tok == nil || tok == io.EOF || tok == keyword("]") {
 			break
 		}
+		if len(x) >= maxArrayItems {
+			limitErr(b.lim, "array with more than %d items", maxArrayItems)
+		}
 		b.unreadToken(tok)
 		x = append(x, b.readObject())
 	}
@@ -511,6 +532,9 @@ func (b *buffer) readDict() object {
 			}
 			b.errorf("unexpected non-name key %T(%v) parsing dictionary", tok, tok)
 			continue
+		}
+		if len(x) >= maxDictItems {
+			limitErr(b.lim, "dictionary with more than %d keys", maxDictItems)
 		}
 		x[n] = b.readObject()
 	}

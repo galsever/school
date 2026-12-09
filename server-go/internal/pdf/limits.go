@@ -18,6 +18,18 @@ type Limits struct {
 	Deadline       time.Time // after it every read fails
 }
 
+// Hard caps on the structure of one file, applied with and without Limits.
+const (
+	maxTokenBytes  = 16 << 20  // one string, name or keyword token
+	maxArrayItems  = 1_000_000 // items of one array
+	maxDictItems   = 100_000   // keys of one dictionary
+	maxStackDepth  = 100_000   // operands on the content stream / CMap stack
+	maxCmapEntries = 200_000   // codespace, bfchar and bfrange entries of one CMap
+	maxColumns     = 1 << 20   // /Columns of a PNG predictor (bytes per row)
+	maxXrefEntries = 2_000_000 // objects in the cross-reference table
+	maxBadOperands = 1000      // unreadable operands in one content stream or CMap
+)
+
 // ErrLimit is wrapped by the errors of a file that broke its Limits.
 var ErrLimit = errors.New("pdf too large or too complex to read")
 
@@ -127,6 +139,7 @@ func (r *Reader) Pages(max int) (pages []Page, err error) {
 	}()
 	type frame struct {
 		node Value
+		kids Value // resolved once: an indirect Kids array is parsed again on every Key call
 		next int
 	}
 	root := r.Trailer().Key("Root").Key("Pages")
@@ -135,14 +148,14 @@ func (r *Reader) Pages(max int) (pages []Page, err error) {
 	}
 	onPath := map[objptr]bool{}
 	nodes := 0
-	stack := []frame{{node: root}}
+	stack := []frame{{node: root, kids: root.Key("Kids")}}
 	onPath[root.ptr] = true
 	for len(stack) > 0 {
 		if err := r.checkLimit(); err != nil {
 			return pages, err
 		}
 		top := &stack[len(stack)-1]
-		kids := top.node.Key("Kids")
+		kids := top.kids
 		if top.next >= kids.Len() {
 			delete(onPath, top.node.ptr)
 			stack = stack[:len(stack)-1]
@@ -162,7 +175,7 @@ func (r *Reader) Pages(max int) (pages []Page, err error) {
 				return pages, fmt.Errorf("malformed PDF: page tree too deep")
 			}
 			onPath[kid.ptr] = true
-			stack = append(stack, frame{node: kid})
+			stack = append(stack, frame{node: kid, kids: kid.Key("Kids")})
 		case "Page":
 			pages = append(pages, Page{kid})
 			if max > 0 && len(pages) >= max {
@@ -178,4 +191,21 @@ func (r *Reader) checkLimit() error {
 		return nil
 	}
 	return r.lim.check()
+}
+
+// limitErr records a broken structural cap: with Limits it becomes the file's sticky limit error, without it
+// is a plain parse error. Either way it panics like the other parse errors.
+func limitErr(l *limiter, format string, args ...any) {
+	if l != nil {
+		panic(l.fail(format, args...))
+	}
+	panic(fmt.Errorf("malformed PDF: "+format, args...))
+}
+
+// limits is the limiter of the file (nil without Limits).
+func (r *Reader) limits() *limiter {
+	if r == nil {
+		return nil
+	}
+	return r.lim
 }

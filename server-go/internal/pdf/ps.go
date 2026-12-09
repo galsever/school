@@ -5,6 +5,7 @@
 package pdf
 
 import (
+	"fmt"
 	"io"
 	"runtime"
 )
@@ -12,6 +13,7 @@ import (
 // A Stack represents a stack of values.
 type Stack struct {
 	stack []Value
+	lim   *limiter
 }
 
 func (stk *Stack) Len() int {
@@ -19,6 +21,9 @@ func (stk *Stack) Len() int {
 }
 
 func (stk *Stack) Push(v Value) {
+	if len(stk.stack) >= maxStackDepth { // operands with no operator: memory without end
+		limitErr(stk.lim, "more than %d operands on the stack", maxStackDepth)
+	}
 	stk.stack = append(stk.stack, v)
 }
 
@@ -56,6 +61,7 @@ func newDict() Value {
 func Interpret(strm Value, do func(stk *Stack, op string)) {
 	var stk Stack
 	var dicts []dict
+	bad := 0
 	var rd io.Reader
 	if strm.Kind() == Array {
 		readers := make([]io.Reader, 0, strm.Len())
@@ -67,7 +73,8 @@ func Interpret(strm Value, do func(stk *Stack, op string)) {
 		rd = strm.Reader()
 	}
 
-	b := newBuffer(rd, 0)
+	b := strm.r.newBuffer(rd, 0)
+	stk.lim = b.lim
 	b.allowEOF = true
 	b.allowObjptr = false
 	b.allowStream = false
@@ -145,6 +152,10 @@ Reading:
 		b.unreadToken(tok)
 		obj, ok := readObjectRecover(b)
 		if !ok {
+			// a stream of "[[[[..." fails one 1000-deep operand after another: seconds of CPU for nothing
+			if bad++; bad > maxBadOperands {
+				panic(fmt.Errorf("malformed PDF: more than %d unreadable operands in a stream", maxBadOperands))
+			}
 			continue
 		}
 		stk.Push(Value{nil, objptr{}, obj})
@@ -173,6 +184,9 @@ func readObjectRecover(b *buffer) (obj object, ok bool) {
 			// be silently swallowed as malformed input.
 			if _, isRuntime := r.(runtime.Error); isRuntime {
 				panic(r)
+			}
+			if b.lim != nil && b.lim.err != nil { // a broken limit ends the stream, not just this operand
+				panic(b.lim.err)
 			}
 			obj, ok = nil, false
 		}
