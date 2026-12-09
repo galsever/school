@@ -25,8 +25,12 @@ type Page struct {
 func (r *Reader) Page(num int) Page {
 	num-- // now 0-indexed
 	page := r.Trailer().Key("Root").Key("Pages")
+	depth := 0
 Search:
 	for page.Key("Type").Name() == "Pages" {
+		if depth++; depth > 64 { // a loop in the page tree
+			return Page{}
+		}
 		count := int(page.Key("Count").Int64())
 		if count < num {
 			return Page{}
@@ -114,7 +118,7 @@ func (r *Reader) GetStyledTexts() (sentences []Text, err error) {
 }
 
 func (p Page) findInherited(key string) Value {
-	for v := p.V; !v.IsNull(); v = v.Key("Parent") {
+	for v, n := p.V, 0; !v.IsNull() && n < 64; v, n = v.Key("Parent"), n+1 { // n: a Parent loop
 		if r := v.Key(key); !r.IsNull() {
 			return r
 		}
@@ -572,7 +576,21 @@ func decodeText(enc TextEncoding, raw string) string {
 // GetPlainText returns the page's all text without format.
 // fonts can be passed in (to improve parsing performance) or left nil
 func (p Page) GetPlainText(fonts map[string]*Font) (result string, err error) {
-	defer recoverTo(&err, func() { result = "" })
+	var textBuilder bytes.Buffer
+	defer func() {
+		if x := recover(); x != nil {
+			if x == errTextFull {
+				result, err = textBuilder.String(), nil
+				return
+			}
+			result = ""
+			if e := p.V.r.LimitErr(); e != nil {
+				err = e
+			} else {
+				err = errors.New(fmt.Sprint(x))
+			}
+		}
+	}()
 
 	// Handle in case the content page is empty
 	if p.V.IsNull() || p.V.Key("Contents").Kind() == Null {
@@ -585,12 +603,18 @@ func (p Page) GetPlainText(fonts map[string]*Font) (result string, err error) {
 		fonts = p.fontCache()
 	}
 
-	var textBuilder bytes.Buffer
+	write := func(s string) {
+		n := p.V.r.addText(len(s))
+		textBuilder.WriteString(s[:n])
+		if n < len(s) {
+			panic(errTextFull)
+		}
+	}
 	showText := func(s string) {
-		textBuilder.WriteString(s)
+		write(s)
 	}
 	showEncodedText := func(s string) {
-		textBuilder.WriteString(decodeText(enc, s))
+		write(decodeText(enc, s))
 	}
 
 	Interpret(strm, func(stk *Stack, op string) {

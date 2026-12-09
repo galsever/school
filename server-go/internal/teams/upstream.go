@@ -103,17 +103,51 @@ func (c *Client) do(req *http.Request) ([]byte, *http.Response, error) {
 	return body, res, check(res, body)
 }
 
-func newReq(ctx context.Context, method, u string, payload any) *http.Request {
+// newReq builds a request; a URL that does not parse (a cursor with a control character) is a 400 Upstream.
+func newReq(ctx context.Context, method, u string, payload any) (*http.Request, error) {
 	var rd io.Reader
 	if payload != nil {
-		b, _ := json.Marshal(payload)
+		b, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequestWithContext(ctx, method, u, rd)
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return nil, &Upstream{400, "bad url"}
+	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	return req
+	return req, nil
+}
+
+// sameBase reports whether u lies on base: same scheme, host and port, and a path under base's path.
+func sameBase(u, base string) bool {
+	pu, err := url.Parse(u)
+	if err != nil {
+		return false
+	}
+	pb, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	if pu.User != nil || !strings.EqualFold(pu.Scheme, pb.Scheme) || !strings.EqualFold(pu.Host, pb.Host) {
+		return false
+	}
+	bp := strings.TrimSuffix(pb.EscapedPath(), "/")
+	up := pu.EscapedPath()
+	if up != bp && !strings.HasPrefix(up, bp+"/") {
+		return false
+	}
+	// no dot segments that could climb out of base's path
+	for _, seg := range strings.Split(up, "/") {
+		if s, _ := url.PathUnescape(seg); s == ".." || s == "." {
+			return false
+		}
+	}
+	return true
 }
 
 // chat calls the chat service (path relative to its regional base, or a full URL on it).
@@ -126,10 +160,13 @@ func (c *Client) chat(ctx context.Context, method, path string, payload any) (M,
 	if !strings.HasPrefix(path, "https://") {
 		u = base + path
 	}
-	if !strings.HasPrefix(u, base) {
+	if !sameBase(u, base) {
 		return nil, &Upstream{400, "foreign url"}
 	}
-	req := newReq(ctx, method, u, payload)
+	req, err := newReq(ctx, method, u, payload)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authentication", "skypetoken="+tok)
 	body, _, err := c.do(req)
 	if err != nil {
@@ -154,7 +191,10 @@ func (c *Client) graph(ctx context.Context, path, base string) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	req := newReq(ctx, "GET", base+path, nil)
+	req, err := newReq(ctx, "GET", base+path, nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	body, _, err := c.do(req)
 	if err != nil {
@@ -169,7 +209,10 @@ func (c *Client) edu(ctx context.Context, method, path string, payload any) (M, 
 	if err != nil {
 		return nil, err
 	}
-	req := newReq(ctx, method, c.S.EP.Edu+path, payload)
+	req, err := newReq(ctx, method, c.S.EP.Edu+path, payload)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	body, _, err := c.do(req)
 	if err != nil {
@@ -216,7 +259,10 @@ func (c *Client) Media(ctx context.Context, u string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	req := newReq(ctx, "GET", u, nil)
+	req, err := newReq(ctx, "GET", u, nil)
+	if err != nil {
+		return nil, "", err
+	}
 	req.Header.Set("Authorization", "skype_token "+tok)
 	body, res, err := c.do(req)
 	if err != nil {
@@ -284,7 +330,10 @@ func (c *Client) Names(ctx context.Context, ids []string) (map[string]string, er
 			for n, id := range chunk {
 				reqs = append(reqs, M{"id": strconv.Itoa(n), "method": "GET", "url": "/users/" + id + "?$select=id,displayName"})
 			}
-			req := newReq(ctx, "POST", c.S.EP.Graph+"/$batch", M{"requests": reqs})
+			req, err := newReq(ctx, "POST", c.S.EP.Graph+"/$batch", M{"requests": reqs})
+			if err != nil {
+				return nil, err
+			}
 			req.Header.Set("Authorization", "Bearer "+tok)
 			res, err := c.S.HTTP.Do(req)
 			if err != nil {
@@ -457,6 +506,7 @@ func (c *Client) titleFromMembers(ctx context.Context, items []*Chat, my string)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer core.CatchPanic(&errs[n])
 			t, err := c.chat(ctx, "GET", "/v1/threads/"+it.ID+"?view=msnp24Equivalent", nil)
 			if err != nil {
 				if _, ok := err.(*Upstream); !ok {
@@ -995,6 +1045,7 @@ func (c *Client) teamsRaw(ctx context.Context) ([]rawTeam, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer core.CatchPanic(&errs[n])
 			rt := rawTeam{id: str(t, "id"), name: str(t, "displayName")}
 			cs, err := c.graph(ctx, "/teams/"+rt.id+"/channels?$select=id,displayName,membershipType", "")
 			if err != nil {
@@ -1121,7 +1172,10 @@ func (c *Client) FileStream(ctx context.Context, drive, id string) (string, stri
 	if err != nil {
 		return "", "", false, nil, err
 	}
-	req := newReq(ctx, "GET", u, nil)
+	req, err := newReq(ctx, "GET", u, nil)
+	if err != nil {
+		return "", "", false, nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	res, err := c.stream.Do(req)
 	if err != nil {
@@ -1356,7 +1410,10 @@ func (c *Client) Upload(ctx context.Context, class, aid, name string, size int64
 	if err != nil {
 		return nil, err
 	}
-	req := newReq(ctx, "POST", folder+":/"+core.Quote(name, "/")+":/createUploadSession", M{"item": M{"@microsoft.graph.conflictBehavior": "rename"}})
+	req, err := newReq(ctx, "POST", folder+":/"+core.Quote(name, "/")+":/createUploadSession", M{"item": M{"@microsoft.graph.conflictBehavior": "rename"}})
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	b, _, err := c.do(req)
 	if err != nil {
@@ -1365,7 +1422,10 @@ func (c *Client) Upload(ctx context.Context, class, aid, name string, size int64
 	sess, _ := decode(b)
 	uploadURL := str(sess, "uploadUrl")
 	put := func(data []byte, start int64) ([]byte, error) {
-		r := newReq(ctx, "PUT", uploadURL, nil)
+		r, err := newReq(ctx, "PUT", uploadURL, nil)
+		if err != nil {
+			return nil, err
+		}
 		r.Body = io.NopCloser(bytes.NewReader(data))
 		r.ContentLength = int64(len(data))
 		r.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+int64(len(data))-1, size))
@@ -1378,9 +1438,10 @@ func (c *Client) Upload(ctx context.Context, class, aid, name string, size int64
 		return rb, check(res, rb)
 	}
 	mismatch := func() error {
-		r := newReq(ctx, "DELETE", uploadURL, nil)
-		if res, err := c.S.HTTP.Do(r); err == nil {
-			res.Body.Close()
+		if r, err := newReq(ctx, "DELETE", uploadURL, nil); err == nil {
+			if res, err := c.S.HTTP.Do(r); err == nil {
+				res.Body.Close()
+			}
 		}
 		return &Upstream{400, "size mismatch"}
 	}
@@ -1446,7 +1507,10 @@ func (c *Client) FileWebURL(ctx context.Context, graphURL string) (string, error
 	if err != nil {
 		return "", err
 	}
-	req := newReq(ctx, "GET", graphURL+"?$select=webUrl", nil)
+	req, err := newReq(ctx, "GET", graphURL+"?$select=webUrl", nil)
+	if err != nil {
+		return "", err
+	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	b, _, err := c.do(req)
 	if err != nil {
