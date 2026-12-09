@@ -2,7 +2,7 @@
 
 Personal school hub at school.galsever.com (HTL Spengergasse): Microsoft Teams client, school mail, assignments, the WebUntis absences (former excuses app) and the school Moodle (former moodle-mcp). Read README.md and docs/API.md first, and mastermem `project:school` (older notes: `project:teams`, `project:excuses`).
 
-- Go port (branch go-port): `server-go/`, same routes, tools and DATA_DIR; layout and switch in README *Go server*. A change to a route or tool goes into both servers until the switch; `go test ./...` in `server-go` and the pytest suite must pass.
+- Live server since 2026-12-09: Go in `server-go/` (compose builds Dockerfile.go), same routes, tools and DATA_DIR; layout in README *Go server*. Changes go into `server-go` and `go test ./...` there must pass. The Python server below stays only for rollback (compose `build: .`).
 - Server `server/school/` (FastAPI): `main.py` routes, `ms.py` device login and tokens, `upstream.py` chat service, Graph and Assignments calls mapped to API shapes, `mcp.py` the MCP at /api/mcp.
 - Absences: `untis.py` WebUntis client, `absences.py` model, stats, storage and sync, `letter.py` the Entschuldigung PDF, `absences_api.py` routes and MCP tools, `timetable.py` MCP tools timetable, exams, homework (former untis-mcp). How it works and how to test without WebUntis: docs/ABSENCES.md. Tests: `cd server && ../.venv/bin/python -m pytest tests`.
 - WebUntis: a rejected login blocks syncing until the login is changed in Settings. Never retry a login in a loop or test with guessed passwords: Spengergasse locks accounts.
