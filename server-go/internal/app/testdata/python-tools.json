@@ -1,0 +1,921 @@
+{
+ "tools": [
+  {
+   "name": "list_chats",
+   "description": "List chats, meeting chats and active channels with their last message, newest first. Use the id with read_messages.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "unread_only": {
+      "type": "boolean"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "chat",
+       "meeting",
+       "channel"
+      ]
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "read_messages",
+   "description": "Read the latest messages of a chat or channel (oldest first), including cards, attached files and assignment links.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "chat_id": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200
+     }
+    },
+    "required": [
+     "chat_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "send_message",
+   "description": "Send a plain text message to a chat or channel as the user (real school account: only when the user asked for this exact message).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "chat_id": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "chat_id",
+     "text"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "list_teams",
+   "description": "List the user's class teams with their channels (ids for read_messages and list_files).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "list_files",
+   "description": "List a channel's files (team_id + channel_id) or a subfolder (drive_id + folder_id).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "team_id": {
+      "type": "string"
+     },
+     "channel_id": {
+      "type": "string"
+     },
+     "drive_id": {
+      "type": "string"
+     },
+     "folder_id": {
+      "type": "string"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "read_file",
+   "description": "Read the text of a file (PDF, Word, PowerPoint, Excel via PDF conversion, plain text).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "drive_id": {
+      "type": "string"
+     },
+     "item_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "drive_id",
+     "item_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "list_assignments",
+   "description": "List assignments by due date; by default only open ones (not turned in, not closed, due within the last 60 days or later).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "include_done": {
+      "type": "boolean"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "get_assignment",
+   "description": "Assignment details: instructions, material files (readable with read_file), own submission with resource ids of My work, feedback and points.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "class_id": {
+      "type": "string"
+     },
+     "assignment_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "class_id",
+     "assignment_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "list_mail",
+   "description": "School Outlook mail: list a folder newest first, optionally only unread or a search.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "folder": {
+      "type": "string",
+      "enum": [
+       "inbox",
+       "sent",
+       "archive",
+       "deleted"
+      ]
+     },
+     "unread_only": {
+      "type": "boolean"
+     },
+     "search": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "read_mail",
+   "description": "Read one school mail (marks it read).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mail_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "mail_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "send_mail",
+   "description": "Send a new mail from the school account (only when the user asked for this exact mail). to/cc: addresses separated by commas.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string"
+     },
+     "subject": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "cc": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "to",
+     "subject",
+     "text"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "reply_mail",
+   "description": "Reply to a school mail (only when the user asked for this exact reply).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mail_id": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "reply_all": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "mail_id",
+     "text"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "add_assignment_file",
+   "description": "Teams assignment: add a local file to My work (upload_id from upload_link, after curl -T). Does not turn in. Real school account: only when the user asked for it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "class_id": {
+      "type": "string"
+     },
+     "assignment_id": {
+      "type": "string"
+     },
+     "upload_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "class_id",
+     "assignment_id",
+     "upload_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "remove_assignment_file",
+   "description": "Teams assignment: remove a file from My work (resource_id from get_assignment). Only when the user asked for it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "class_id": {
+      "type": "string"
+     },
+     "assignment_id": {
+      "type": "string"
+     },
+     "resource_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "class_id",
+     "assignment_id",
+     "resource_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "turn_in",
+   "description": "Teams assignment: turn in My work for real (the teacher sees it). Only when the user clearly said to turn it in.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "class_id": {
+      "type": "string"
+     },
+     "assignment_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "class_id",
+     "assignment_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "undo_turn_in",
+   "description": "Teams assignment: undo the turn in (back to editing). Only when the user asked for it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "class_id": {
+      "type": "string"
+     },
+     "assignment_id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "class_id",
+     "assignment_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "absence_days",
+   "description": "School absence days from WebUntis (newest first) with times, lesson numbers, missed subjects, lateness, WebUntis status, the owner's own reason, exported_at (already in a PDF). Default range: the current school year. open_only: only days without a reason that are neither excused nor exported.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "to": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "open_only": {
+      "type": "boolean"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "new_open_days",
+   "description": "Absence days of the last 14 days that still need a reason and were not returned by this tool before; it marks them as asked. For the morning check: ask the owner for a reason for each (suggest one from their calendar if an event explains it), then save the answer with set_reason.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "set_reason",
+   "description": "Save the owner's own reason for one absence day (what goes into the Entschuldigung PDF), e.g. \"Arzttermin\" or \"Krank (Fieber)\". An empty reason clears it. Only on the owner's word.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 2000
+     }
+    },
+    "required": [
+     "date",
+     "reason"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "attendance",
+   "description": "Attendance per subject in lessons (held, present, excused, unexcused, present percent; below 50 % is critical, 50 to 70 % a warning) plus the total. range: semester (current, default), s1, s2, year; or from+to. Lateness never counts as absent.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "range": {
+      "type": "string",
+      "enum": [
+       "semester",
+       "s1",
+       "s2",
+       "year"
+      ]
+     },
+     "from": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "to": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "excuse_pdf",
+   "description": "Make the Entschuldigung PDF for some absence days (each needs a reason). Returns a download link valid 15 min; download it with curl -o <file>. Downloading marks the days as exported.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "dates": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      },
+      "minItems": 1,
+      "maxItems": 60
+     }
+    },
+    "required": [
+     "dates"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "refresh",
+   "description": "Pull WebUntis absences now (at most once a minute). Normally not needed: the other absence tools refresh data older than 30 min themselves.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "timetable",
+   "description": "WebUntis: your lessons between two dates (max 31 days): time, subject, teacher, room, topic, and changes: status cancelled or changed (substitution, room or teacher change) with the original teacher/room and the substitution text. Default: today.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "to": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "exams",
+   "description": "WebUntis: your exams (Test, Schularbeit, Prüfung, ...) with date, time, subject, teacher, room, topic text and grade if entered. Default: from today 120 days ahead.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "to": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "homework",
+   "description": "WebUntis: homework from the class register: subject, text, assigned and due date, teacher, completed. Default: not completed, due from today up to 120 days ahead. all: also completed.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "to": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+     },
+     "all": {
+      "type": "boolean"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_deadlines",
+   "description": "Moodle: open to-dos across all courses (dashboard timeline): assignments, quizzes and other activities that are due, with course, due time and whether they are overdue. Submitted work no longer shows up here. days: how far ahead (default 14, max 180); overdue items of the last 60 days are included unless skip_overdue.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "days": {
+      "type": "integer"
+     },
+     "skip_overdue": {
+      "type": "boolean"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_courses",
+   "description": "Moodle: enrolled courses with id, name, progress and last access. Ended courses only with include_past.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "include_past": {
+      "type": "boolean"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_course_contents",
+   "description": "Moodle: sections and activities of one course with their files (name, url, type, size) and dates. section: only sections whose number equals it or whose name contains it. Read a file with moodle_read_file and its url.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "course_id": {
+      "type": "integer"
+     },
+     "section": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "course_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_assignment",
+   "description": "Moodle: one assignment in full: task description, attachments, due and cutoff dates, allowed submission types, the own submission (status, files, text) and the teacher's feedback and grade. Give assignment_id (instance from moodle_course_contents) or cmid (from moodle_deadlines or moodle_course_contents).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "assignment_id": {
+      "type": "integer"
+     },
+     "cmid": {
+      "type": "integer"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_grades",
+   "description": "Moodle: without course_id the overall grade per course; with course_id every grade item of that course with grade, range, percentage, weight and feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "course_id": {
+      "type": "integer"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_read_file",
+   "description": "Moodle: read a file (url from moodle_course_contents or moodle_assignment): PDF, Word, PowerPoint, OpenDocument, HTML and plain text or code come back as text, images as images. Long text is paged with offset (next_offset of the call before). download_url fetches the file itself with curl.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "max_chars": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "url"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_upload_link",
+   "description": "Moodle: step one of handing in a local file. Returns an upload_id and a link; send the file there with curl -T <file> '<url>', then pass the upload_id to moodle_submit_assignment. The upload waits an hour at most.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "upload_link",
+   "description": "Step one of handing in a local file anywhere (Teams add_assignment_file, moodle_submit_assignment, moodle_publication_change). Returns an upload_id and a link; send the file with curl -T <file> '<url>'. The upload waits an hour at most.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "moodle_choice",
+   "description": "Moodle choice (vote) activity by cmid: options with ids, own pick (checked), counts, limits, who picked what when shown, whether it can be answered.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cmid": {
+      "type": "integer"
+     },
+     "course_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "cmid"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_choose",
+   "description": "Moodle choice: vote for option ids (one unless the choice allows several) for real. Only when the user said which option.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cmid": {
+      "type": "integer"
+     },
+     "option_ids": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "minItems": 1
+     },
+     "course_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "cmid",
+     "option_ids"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "moodle_publication",
+   "description": "Moodle publication (student files folder) by cmid: own files with approval state, everybody's published files, canUpload.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cmid": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "cmid"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "moodle_publication_change",
+   "description": "Moodle publication: add uploaded files (upload ids from upload_link; same name replaces) and/or remove own files by name. Visible to the whole course: only when the user asked for it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cmid": {
+      "type": "integer"
+     },
+     "uploads": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "remove": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "cmid"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "moodle_submit_assignment",
+   "description": "Moodle: change the own submission of an assignment: add uploaded files (upload ids from moodle_upload_link) and/or set the online text. Files already submitted are kept unless replace_files is set (a new file with the same name replaces the old one). In assignments with a submit button the result stays a draft until finalize=true, which submits for grading (accepting the submission statement) and usually cannot be undone. Only call this when the user clearly asked to submit or upload.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "assignment_id": {
+      "type": "integer",
+      "description": "assignment id or cmid"
+     },
+     "uploads": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "online_text": {
+      "type": "string"
+     },
+     "replace_files": {
+      "type": "boolean"
+     },
+     "finalize": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "assignment_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false
+   }
+  },
+  {
+   "name": "books_list",
+   "description": "School books (digi4school): without book_id every book on the shelf with id and whether it is downloaded; with book_id that book's table of contents with printed page numbers (loads the book first if needed, up to two minutes).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "book_id": {
+      "type": "integer"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "books_search",
+   "description": "School books: full text search (word prefixes, umlauts optional). Hits with book, printed page and a snippet, [marked]. Without book_id it searches every downloaded book; with book_id that book (loaded first if needed).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     },
+     "book_id": {
+      "type": "integer"
+     },
+     "limit": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "books_read",
+   "description": "School books: text of printed pages (pages '12' or '12-15', as printed in the book, up to 60 pages) or of a chapter from the table of contents (chapter '1.2' or a title). Long text is paged with offset (next_offset of the call before). Text only: figures and layout are not in it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "book_id": {
+      "type": "integer"
+     },
+     "pages": {
+      "type": "string"
+     },
+     "chapter": {
+      "type": "string"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "max_chars": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "book_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  }
+ ],
+ "instructions": "The user's school hub (HTL Spengergasse). Microsoft account: Teams chats, class teams, channel files, assignments and Outlook mail. Reading is free; send_message, send_mail and reply_mail act as the user on the real school account, so only send what the user asked for. WebUntis absences: absence days with the user's own reason per day, attendance per subject and the Entschuldigung PDF they sign and send to the teacher. Dates are YYYY-MM-DD (Europe/Vienna). A day needs a reason before it can go into a PDF. Lateness (only_late) never counts against attendance. Moodle (moodle.spengergasse.at, tools moodle_*): start with moodle_deadlines for what is due, moodle_courses for course ids, moodle_course_contents to find files, moodle_read_file to read them; moodle_choice/moodle_choose for choices (votes), moodle_publication/moodle_publication_change for student file folders. WebUntis timetable, exams and homework: tools timetable, exams, homework. Teams assignments: upload_link, then add_assignment_file, remove_assignment_file, turn_in, undo_turn_in. School books (digi4school): books_list, books_search (full text, printed page numbers), books_read (printed pages or a chapter). Every write (send, submit, turn in, vote, upload, remove) changes the real school account: only on the user's word.",
+ "serverInfo": {
+  "name": "school",
+  "version": "0.5.0"
+ }
+}

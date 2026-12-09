@@ -136,7 +136,7 @@ func New(cfg *core.Config, opt Options) (*Server, error) {
 	inner := http.NewServeMux()
 	kit.Mount(inner)
 	endpoint := kit.Protect(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return kit.Server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: log}))
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
 	mux.Handle("/api/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(originHeader, core.RequestOrigin(r))
 		endpoint.ServeHTTP(w, r)
@@ -163,6 +163,7 @@ func newKit(cfg *core.Config) (*mcpkit.Kit, error) {
 	kc.LegacyTokens["mcp-token"] = cfg.MCPToken
 	kc.Instructions = Instructions
 	kc.Stateless = true
+	kc.Logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	return mcpkit.New(kc)
 }
 
