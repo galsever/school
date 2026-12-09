@@ -48,7 +48,10 @@ func (c *Client) req(ctx context.Context, method, path string, payload any, head
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	r := newReq(ctx, method, c.S.EP.Graph+path, payload)
+	r, err := newReq(ctx, method, c.S.EP.Graph+path, payload)
+	if err != nil {
+		return nil, err
+	}
 	r.Header.Set("Authorization", "Bearer "+tok)
 	for k, v := range headers {
 		r.Header.Set(k, v)
@@ -445,6 +448,7 @@ func (c *Client) Thread(ctx context.Context, mid string, markRead bool) (*Thread
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer core.CatchPanic(&errs[i])
 			out[i], errs[i] = c.withFiles(ctx, m, markRead)
 		}()
 	}
@@ -542,7 +546,11 @@ func (c *Client) attach(ctx context.Context, draft string, f OutFile) error {
 	for start := 0; start < len(f.Data); start += mailChunk {
 		part := f.Data[start:min(start+mailChunk, len(f.Data))]
 		ctx2, cancel := context.WithTimeout(ctx, 120*time.Second)
-		r := newReq(ctx2, "PUT", u, nil)
+		r, err := newReq(ctx2, "PUT", u, nil)
+		if err != nil {
+			cancel()
+			return err
+		}
 		r.Body = io.NopCloser(bytes.NewReader(part))
 		r.ContentLength = int64(len(part))
 		// the upload URL carries its own token: no Authorization header

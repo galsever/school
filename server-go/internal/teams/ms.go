@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/galsever/school/server-go/internal/core"
 )
 
 // Microsoft sign-in: device code flow with the Teams public client, one refresh token for everything.
@@ -65,6 +67,7 @@ type Session struct {
 	access  map[string]access
 	skype   *skypeTok
 	device  map[string]any // running device login, for the UI
+	account int            // bumped on logout and on a new device login: a running refresh must not save into another account
 
 	tokMu sync.Mutex // one token refresh at a time
 }
@@ -110,7 +113,7 @@ func (s *Session) Device() map[string]any {
 func (s *Session) save(refresh string) {
 	s.refresh = refresh
 	b, _ := json.Marshal(map[string]string{"refresh_token": refresh})
-	if err := os.WriteFile(s.file, b, 0o600); err != nil {
+	if err := core.WritePrivate(s.file, b); err != nil {
 		s.log.Warn("save tokens", "err", err)
 	}
 }
@@ -121,6 +124,7 @@ func (s *Session) Logout() {
 	s.refresh = ""
 	s.access = map[string]access{}
 	s.skype = nil
+	s.account++
 	_ = os.Remove(s.file)
 }
 
@@ -182,7 +186,7 @@ func (s *Session) StartDeviceLogin(ctx context.Context) (map[string]any, error) 
 	s.device = state
 	s.mu.Unlock()
 	code, _ := d["device_code"].(string)
-	go s.pollDevice(code, time.Duration(interval)*time.Second, state, expires)
+	core.Go("device login", s.log, func() { s.pollDevice(code, time.Duration(interval)*time.Second, state, expires) })
 	return s.Device(), nil
 }
 
@@ -212,6 +216,7 @@ func (s *Session) pollDevice(code string, interval time.Duration, state map[stri
 			s.mu.Lock()
 			s.access = map[string]access{}
 			s.skype = nil
+			s.account++
 			s.save(rt)
 			state["state"] = "done"
 			s.mu.Unlock()
@@ -245,11 +250,14 @@ func (s *Session) Token(ctx context.Context, scope string) (string, error) {
 		return t, nil
 	}
 	s.mu.Lock()
-	refresh := s.refresh
+	refresh, account := s.refresh, s.account
 	s.mu.Unlock()
 	if refresh == "" {
 		return "", notConnected{}
 	}
+	// a cancelled request must not drop a rotated refresh token: finish the refresh on its own
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	body, _, err := s.postForm(ctx, s.EP.Authority+"/token", url.Values{
 		"client_id": {ClientID}, "grant_type": {"refresh_token"}, "refresh_token": {refresh}, "scope": {scope},
 	})
@@ -260,7 +268,12 @@ func (s *Session) Token(ctx context.Context, scope string) (string, error) {
 	if at == "" {
 		s.log.Warn("token refresh failed", "error", body["error"], "codes", body["error_codes"])
 		if e := body["error"]; e == "invalid_grant" || e == "interaction_required" {
-			s.Logout()
+			s.mu.Lock()
+			same := s.account == account && s.refresh == refresh
+			s.mu.Unlock()
+			if same { // not when a new login came in meanwhile
+				s.Logout()
+			}
 			return "", notConnected{}
 		}
 		msg, _ := body["error_description"].(string)
@@ -273,6 +286,11 @@ func (s *Session) Token(ctx context.Context, scope string) (string, error) {
 		return "", errors.New(msg)
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.account != account || s.refresh != refresh {
+		// logout or a new login while refreshing: the old account's tokens are not stored
+		return "", notConnected{}
+	}
 	if rt, _ := body["refresh_token"].(string); rt != "" && rt != s.refresh {
 		s.save(rt)
 	}
@@ -281,7 +299,6 @@ func (s *Session) Token(ctx context.Context, scope string) (string, error) {
 		exp = 3600
 	}
 	s.access[scope] = access{at, time.Now().Add(time.Duration(exp) * time.Second)}
-	s.mu.Unlock()
 	return at, nil
 }
 
@@ -301,6 +318,7 @@ func (s *Session) Skype(ctx context.Context) (string, string, error) {
 		s.mu.Unlock()
 		return k.token, k.base, nil
 	}
+	account := s.account
 	s.mu.Unlock()
 	bearer, err := s.Token(ctx, Spaces)
 	if err != nil {
@@ -333,6 +351,10 @@ func (s *Session) Skype(ctx context.Context) (string, string, error) {
 		exp = 3600
 	}
 	s.mu.Lock()
+	if s.account != account {
+		s.mu.Unlock()
+		return "", "", notConnected{}
+	}
 	s.skype = &skypeTok{a.Tokens.SkypeToken, a.RegionGtms.ChatService, time.Now().Add(time.Duration(exp) * time.Second)}
 	s.mu.Unlock()
 	return a.Tokens.SkypeToken, a.RegionGtms.ChatService, nil
