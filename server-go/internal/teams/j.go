@@ -1,8 +1,10 @@
 package teams
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 )
 
@@ -87,8 +89,21 @@ func firstStr(vals ...any) string {
 
 func decode(b []byte) (M, error) {
 	var m M
-	if err := json.Unmarshal(b, &m); err != nil {
+	if err := unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("bad JSON from upstream")
 	}
 	return m, nil
+}
+
+// unmarshal is json.Unmarshal with numbers kept as json.Number, so a float like 10.0 prints as Python does.
+func unmarshal(b []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return fmt.Errorf("trailing data")
+	}
+	return nil
 }

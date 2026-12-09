@@ -109,18 +109,19 @@ type MailFile struct {
 
 // Mail is a MailSummary, plus cc, html and files for a full mail.
 type Mail struct {
-	ID          any        `json:"id"`
-	Subject     string     `json:"subject"`
-	From        Addr       `json:"from"`
-	To          []Addr     `json:"to"`
-	Time        any        `json:"time"`
-	Read        bool       `json:"read"`
-	Preview     string     `json:"preview"`
-	Attachments bool       `json:"attachments"`
-	Flagged     bool       `json:"flagged"`
-	Cc          []Addr     `json:"cc,omitempty"`
-	HTML        *string    `json:"html,omitempty"`
-	Files       []MailFile `json:"files,omitempty"`
+	ID          any    `json:"id"`
+	Subject     string `json:"subject"`
+	From        Addr   `json:"from"`
+	To          []Addr `json:"to"`
+	Time        any    `json:"time"`
+	Read        bool   `json:"read"`
+	Preview     string `json:"preview"`
+	Attachments bool   `json:"attachments"`
+	Flagged     bool   `json:"flagged"`
+	// full mail only (nil in a list): always sent, [] when empty, like Python
+	Cc    *[]Addr     `json:"cc,omitempty"`
+	HTML  *string     `json:"html,omitempty"`
+	Files *[]MailFile `json:"files,omitempty"`
 }
 
 func summary(m M) *Mail {
@@ -160,9 +161,9 @@ func (c *Client) ListMail(ctx context.Context, folder, cursor string, unreadOnly
 		if search != "" {
 			path += "&$search=" + core.Quote(`"`+search+`"`, "/") // $search cannot be combined with $orderby
 		} else {
-			path += "&$orderby=receivedDateTime desc"
+			path += "&$orderby=receivedDateTime%20desc"
 			if unreadOnly {
-				path += "&$filter=isRead eq false"
+				path += "&$filter=isRead%20eq%20false"
 			}
 		}
 	}
@@ -359,9 +360,10 @@ func (c *Client) withFiles(ctx context.Context, m M, markRead bool) (*Mail, erro
 		}
 	}
 	out := summary(m)
-	out.Cc = addrs(arr(m, "ccRecipients"))
+	cc := addrs(arr(m, "ccRecipients"))
+	out.Cc = &cc
 	out.HTML = &body
-	out.Files = files
+	out.Files = &files
 	return out, nil
 }
 

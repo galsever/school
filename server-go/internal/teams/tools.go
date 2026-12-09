@@ -345,7 +345,9 @@ func (a *Area) Tools() []core.Tool {
 						lines = append(lines, l)
 					}
 				}
-				files("Material", as.Resources)
+				if as.Resources != nil {
+					files("Material", *as.Resources)
+				}
 				if sub != nil {
 					files("My work", sub.Resources)
 					if len(sub.Feedback) > 0 {
@@ -421,13 +423,13 @@ func (a *Area) Tools() []core.Tool {
 					return strings.Join(s, ", ")
 				}
 				lines := []string{"# " + m.Subject, fmt.Sprintf("From: %s <%s>", m.From.Name, m.From.Address), "To: " + list(m.To)}
-				if len(m.Cc) > 0 {
-					lines = append(lines, "Cc: "+list(m.Cc))
+				if m.Cc != nil && len(*m.Cc) > 0 {
+					lines = append(lines, "Cc: "+list(*m.Cc))
 				}
 				lines = append(lines, "Date: "+pyStr(m.Time), "", core.Clip(HTMLText(*m.HTML), maxText))
-				if len(m.Files) > 0 {
+				if m.Files != nil && len(*m.Files) > 0 {
 					var ns []string
-					for _, f := range m.Files {
+					for _, f := range *m.Files {
 						ns = append(ns, f.Name)
 					}
 					lines = append(lines, "", "Attachments: "+strings.Join(ns, ", "))
