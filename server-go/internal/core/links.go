@@ -144,11 +144,15 @@ func (u *Uploads) Store(id string, r *http.Request) (int64, error) {
 func (u *Uploads) Take(ids []string) ([]Upload, error) {
 	var out []Upload
 	for _, id := range ids {
+		unknown := &BadArgs{fmt.Sprintf("upload %s is unknown, expired or has no file yet", id)}
+		if !uploadID.MatchString(id) { // checked before any file is touched: the id is part of a path
+			return nil, unknown
+		}
 		name, data := filepath.Join(u.Dir, id+".name"), filepath.Join(u.Dir, id+".data")
 		b, err1 := os.ReadFile(name)
 		_, err2 := os.Stat(data)
-		if !uploadID.MatchString(id) || err1 != nil || err2 != nil {
-			return nil, &BadArgs{fmt.Sprintf("upload %s is unknown, expired or has no file yet", id)}
+		if err1 != nil || err2 != nil {
+			return nil, unknown
 		}
 		out = append(out, Upload{Name: string(b), Path: data})
 	}

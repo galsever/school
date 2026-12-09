@@ -2,7 +2,11 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +40,41 @@ func TestQuote(t *testing.T) {
 	}
 	if HTMLEscape(`<a href="x">'&`) != "&lt;a href=&quot;x&quot;&gt;&#x27;&amp;" {
 		t.Fatal(HTMLEscape(`<a href="x">'&`))
+	}
+}
+
+func TestReadBodyNeedsJSONType(t *testing.T) {
+	for ct, ok := range map[string]bool{"application/json": true, "application/json; charset=utf-8": true, "application/merge-patch+json": true,
+		"": false, "text/plain": false, "application/x-www-form-urlencoded": false, "multipart/form-data; boundary=x": false} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(`{"a":1}`))
+		if ct != "" {
+			r.Header.Set("Content-Type", ct)
+		}
+		_, err := ReadBody(r)
+		if (err == nil) != ok {
+			t.Error(ct, err)
+		}
+	}
+}
+
+func TestToolTextMasksUnknownErrors(t *testing.T) {
+	got := ToolText(errors.New(`Get "https://moodle.example/pluginfile.php?token=abc": dial tcp: refused; key eyJhbGciOiJIUzI1NiJ9abcdefghijklmnop`))
+	if strings.Contains(got, "moodle.example") || strings.Contains(got, "token=") || strings.Contains(got, "eyJhbGci") || !strings.Contains(got, "dial tcp") {
+		t.Fatal(got)
+	}
+	if ToolText(&Fail{"https://x.y/z stays"}) != "https://x.y/z stays" {
+		t.Fatal("Fail text changed")
+	}
+}
+
+func TestTakeChecksIDFirst(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "secret.name"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "secret.data"), []byte("x"), 0o600)
+	u := &Uploads{Dir: filepath.Join(dir, "up")}
+	if _, err := u.Take([]string{"../secret"}); err == nil {
+		t.Fatal("path id accepted")
 	}
 }

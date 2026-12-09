@@ -484,7 +484,9 @@ func TestRoutes(t *testing.T) {
 	b.Routes(mux)
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		mux.ServeHTTP(rec, req)
 		return rec
 	}
 	if r := call("GET", "/api/books/14478", ""); r.Code != 404 || !strings.Contains(r.Body.String(), `"not_found"`) {

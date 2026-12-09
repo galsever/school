@@ -42,6 +42,9 @@ func newApp(t *testing.T, auth string) (*Server, *core.Config) {
 
 func do(h http.Handler, method, path string, body string, hdr map[string]string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
 	for k, v := range hdr {
 		r.Header.Set(k, v)
 	}

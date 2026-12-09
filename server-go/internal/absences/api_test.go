@@ -210,6 +210,9 @@ func do(t *testing.T, mux *http.ServeMux, method, path, body string) *httptest.R
 		r = strings.NewReader(body)
 	}
 	req := httptest.NewRequest(method, path, r)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	return w

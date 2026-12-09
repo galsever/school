@@ -7,12 +7,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/galsever/school/server-go/internal/core"
 )
 
 func TestSameBase(t *testing.T) {
@@ -215,5 +218,30 @@ func TestAssignmentDetailAlwaysHasResourcesAndFloatPoints(t *testing.T) {
 	l, _ := json.Marshal(assignment(M{"id": "x"}, nil))
 	if strings.Contains(string(l), "resources") {
 		t.Fatal(string(l))
+	}
+}
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestMediaSandboxed(t *testing.T) {
+	c, _ := newClient(t, func(m, p string, _ map[string]any) (int, any) { return 200, map[string]any{} })
+	c.S.mu.Lock()
+	c.S.skype = &skypeTok{"sk", "https://chat.invalid", timeFar}
+	c.S.mu.Unlock()
+	c.S.HTTP = &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "image/svg+xml")
+		rec.WriteString(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
+		return rec.Result(), nil
+	})}
+	a := &Area{C: c, d: core.Deps{Guard: func(h http.Handler) http.Handler { return h }}}
+	mux := http.NewServeMux()
+	a.Routes(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/media?url="+url.QueryEscape("https://eu-api.asm.skype.com/v1/objects/x/views/imgo"), nil))
+	if w.Code != 200 || w.Header().Get("Content-Security-Policy") != MediaCSP || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
 	}
 }

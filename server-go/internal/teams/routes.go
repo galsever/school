@@ -24,6 +24,9 @@ func New(d core.Deps, ep Endpoints) *Area {
 
 const maxAssignmentUpload = 250 * 1024 * 1024
 
+// MediaCSP is the sandbox policy of proxied Teams images (like the book pages).
+const MediaCSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"
+
 func badID() error { return core.Errf(400, "bad_id", "Bad id") }
 
 // Disposition is Starlette's header for a file answer.
@@ -108,6 +111,9 @@ func (a *Area) Routes(mux *http.ServeMux) {
 		}
 		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Cache-Control", "private, max-age=86400")
+		// an SVG opened directly must not run scripts on our origin (as <img> it still shows)
+		w.Header().Set("Content-Security-Policy", MediaCSP)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write(body)
 		return nil
 	}))
