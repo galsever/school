@@ -10,12 +10,14 @@ RUN npm run build
 FROM golang:1.27.4 AS server
 WORKDIR /src
 COPY server-go/ ./
-RUN CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags="-s -w" -o /out/school ./cmd/school
+RUN CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags="-s -w" -o /out/school ./cmd/school && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 ENV DATA_DIR=/data WEB_DIR=/app/web
 COPY --from=server /out/school /app/school
 COPY --from=web /web/dist /app/web
+# an empty /data owned by 1000: a fresh named volume takes this owner (distroless has no shell to chown)
+COPY --from=server --chown=1000:1000 /out/data /data
 # uid 1000 like the Python image, so the existing data volume stays writable
 USER 1000:1000
 EXPOSE 8000

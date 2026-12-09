@@ -187,6 +187,9 @@ func (a *Area) Tools() []core.Tool {
 			Description: "Send a plain text message to a chat or channel as the user (real school account: only when the user asked for this exact message).",
 			Properties:  `{"chat_id": ` + S + `, "text": ` + S + `}`,
 			Handler: func(ctx context.Context, args core.Args) ([]core.Content, error) {
+				if err := strict(args, "chat_id", "text"); err != nil {
+					return nil, err
+				}
 				t := strings.TrimSpace(args.Str("text"))
 				if t == "" {
 					return nil, &core.BadArgs{Msg: "empty text"}
@@ -440,6 +443,9 @@ func (a *Area) Tools() []core.Tool {
 			Description: "Send a new mail from the school account (only when the user asked for this exact mail). to/cc: addresses separated by commas.",
 			Properties:  `{"to": ` + S + `, "subject": ` + S + `, "text": ` + S + `, "cc": ` + S + `}`,
 			Handler: func(ctx context.Context, args core.Args) ([]core.Content, error) {
+				if err := strict(args, "to", "subject", "text", "cc"); err != nil {
+					return nil, err
+				}
 				if err := c.SendPlain(ctx, split(args.Str("to")), args.Str("subject"), args.Str("text"), split(args.Str("cc"))); err != nil {
 					return nil, err
 				}
@@ -449,6 +455,9 @@ func (a *Area) Tools() []core.Tool {
 			Description: "Reply to a school mail (only when the user asked for this exact reply).",
 			Properties:  `{"mail_id": ` + S + `, "text": ` + S + `, "reply_all": {"type": "boolean"}}`,
 			Handler: func(ctx context.Context, args core.Args) ([]core.Content, error) {
+				if err := strict(args, "mail_id", "text"); err != nil {
+					return nil, err
+				}
 				if !ValidMailID(args.Str("mail_id")) {
 					return nil, &core.BadArgs{Msg: "bad id"}
 				}
@@ -461,6 +470,9 @@ func (a *Area) Tools() []core.Tool {
 			Description: "Teams assignment: add a local file to My work (upload_id from upload_link, after curl -T). Does not turn in. Real school account: only when the user asked for it.",
 			Properties:  `{` + as + `, "upload_id": ` + S + `}`,
 			Handler: func(ctx context.Context, args core.Args) ([]core.Content, error) {
+				if err := strict(args, "class_id", "assignment_id", "upload_id"); err != nil {
+					return nil, err
+				}
 				taken, err := a.d.Uploads.Take([]string{args.Str("upload_id")})
 				if err != nil {
 					return nil, err
@@ -482,6 +494,9 @@ func (a *Area) Tools() []core.Tool {
 			Description: "Teams assignment: remove a file from My work (resource_id from get_assignment). Only when the user asked for it.",
 			Properties:  `{` + as + `, "resource_id": ` + S + `}`,
 			Handler: func(ctx context.Context, args core.Args) ([]core.Content, error) {
+				if err := strict(args, "class_id", "assignment_id", "resource_id"); err != nil {
+					return nil, err
+				}
 				if err := c.RemoveFile(ctx, args.Str("class_id"), args.Str("assignment_id"), args.Str("resource_id")); err != nil {
 					return nil, err
 				}
@@ -491,6 +506,9 @@ func (a *Area) Tools() []core.Tool {
 			Description: "Teams assignment: turn in My work for real (the teacher sees it). Only when the user clearly said to turn it in.",
 			Properties:  `{` + as + `}`,
 			Handler: func(ctx context.Context, args core.Args) ([]core.Content, error) {
+				if err := strict(args, "class_id", "assignment_id"); err != nil {
+					return nil, err
+				}
 				if err := c.TurnIn(ctx, args.Str("class_id"), args.Str("assignment_id"), false); err != nil {
 					return nil, err
 				}
@@ -500,6 +518,9 @@ func (a *Area) Tools() []core.Tool {
 			Description: "Teams assignment: undo the turn in (back to editing). Only when the user asked for it.",
 			Properties:  `{` + as + `}`,
 			Handler: func(ctx context.Context, args core.Args) ([]core.Content, error) {
+				if err := strict(args, "class_id", "assignment_id"); err != nil {
+					return nil, err
+				}
 				if err := c.TurnIn(ctx, args.Str("class_id"), args.Str("assignment_id"), true); err != nil {
 					return nil, err
 				}
@@ -568,4 +589,15 @@ func readMax(r io.Reader, n int64) ([]byte, error) {
 		return nil, nil
 	}
 	return b, nil
+}
+
+// strict checks that the named arguments of a write tool, when given, are strings (null or a number is a bad
+// argument instead of turning into "None" or "42"); missing required ones were refused before.
+func strict(args core.Args, names ...string) error {
+	for _, n := range names {
+		if _, err := args.OptStr(n, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }

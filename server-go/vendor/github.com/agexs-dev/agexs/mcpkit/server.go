@@ -53,6 +53,10 @@ type Config struct {
 	Stateless  bool
 	Logger     *slog.Logger
 	HTTPClient *http.Client
+
+	// groupsUnset is set by FromEnv when MCPKIT_GROUPS is given but names no group (e.g. ","): New refuses it
+	// instead of letting every signed-in user in.
+	groupsUnset bool
 }
 
 // FromEnv reads a Config from MCPKIT_RESOURCE, MCPKIT_ISSUER, MCPKIT_GROUPS (comma separated),
@@ -65,6 +69,9 @@ func FromEnv(name, version string) Config {
 		Issuer:       os.Getenv("MCPKIT_ISSUER"),
 		Groups:       splitList(os.Getenv("MCPKIT_GROUPS")),
 		LegacyTokens: map[string]string{},
+	}
+	if strings.TrimSpace(os.Getenv("MCPKIT_GROUPS")) != "" && len(cfg.Groups) == 0 {
+		cfg.groupsUnset = true
 	}
 	parsePairs(cfg.LegacyTokens, strings.Split(os.Getenv("MCPKIT_LEGACY_TOKENS"), ","))
 	if f := os.Getenv("MCPKIT_LEGACY_TOKENS_FILE"); f != "" {
@@ -121,6 +128,9 @@ func New(cfg Config) (*Kit, error) {
 	u, err := url.Parse(cfg.Resource)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Fragment != "" {
 		return nil, fmt.Errorf("mcpkit: Resource must be the absolute http(s) URL of the MCP endpoint, got %q", cfg.Resource)
+	}
+	if cfg.groupsUnset {
+		return nil, errors.New("mcpkit: MCPKIT_GROUPS is set but names no group")
 	}
 	if cfg.Issuer == "" && len(cfg.LegacyTokens) == 0 {
 		return nil, errors.New("mcpkit: set Issuer (or, only for now, LegacyTokens)")

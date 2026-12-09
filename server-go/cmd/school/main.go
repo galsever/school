@@ -9,5 +9,7 @@ import (
 )
 
 func main() {
-	log.Fatal(app.Main())
+	if err := app.Main(); err != nil {
+		log.Fatal(err)
+	}
 }

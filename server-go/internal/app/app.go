@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -54,10 +55,26 @@ type Server struct {
 	Tools   []core.Tool
 	Teams   *teams.Area
 	Deps    core.Deps
+	Areas   []core.Area
 }
 
-// Main runs the server on :8000 (PORT overrides).
+// Close closes the areas that hold resources (the absences and books databases).
+func (s *Server) Close() {
+	for _, a := range s.Areas {
+		if c, ok := a.(io.Closer); ok {
+			if err := c.Close(); err != nil {
+				s.Deps.Log.Warn("close", "err", err)
+			}
+		}
+	}
+}
+
+// Main runs the server on :8000 (PORT overrides); `school healthcheck` only asks /healthz of the running one.
 func Main() error {
+	addr := ":" + envOr("PORT", "8000")
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		return healthcheck(addr)
+	}
 	cfg, err := core.LoadConfig()
 	if err != nil {
 		return err
@@ -66,11 +83,9 @@ func Main() error {
 	if err != nil {
 		return err
 	}
-	addr := ":" + envOr("PORT", "8000")
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		return healthcheck(addr)
-	}
-	return mcpkit.Serve(addr, s.Handler, slog.Default())
+	err = mcpkit.Serve(addr, s.Handler, slog.Default()) // returns after SIGTERM and a graceful shutdown
+	s.Close()
+	return err
 }
 
 func healthcheck(addr string) error {
@@ -83,7 +98,6 @@ func healthcheck(addr string) error {
 	if res.StatusCode != 200 {
 		return fmt.Errorf("healthz: HTTP %d", res.StatusCode)
 	}
-	os.Exit(0)
 	return nil
 }
 
@@ -122,9 +136,12 @@ func New(cfg *core.Config, opt Options) (*Server, error) {
 	for _, a := range areas {
 		tools = append(tools, a.Tools()...)
 	}
-	for _, tl := range tools {
+	order := map[string]int{}
+	for i, tl := range tools {
 		addTool(kit, tl, log)
+		order[tl.Name] = i
 	}
+	kit.Server.AddReceivingMiddleware(toolOrder(order))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -136,17 +153,14 @@ func New(cfg *core.Config, opt Options) (*Server, error) {
 	}
 	inner := http.NewServeMux()
 	kit.Mount(inner)
-	endpoint := kit.Protect(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return kit.Server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
-	mux.Handle("/api/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set(originHeader, core.RequestOrigin(r))
-		endpoint.ServeHTTP(w, r)
-	}))
+	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return kit.Server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	mux.Handle("/api/mcp", mcpEndpoint(kit, sdk, order))
 	mux.Handle("/.well-known/oauth-protected-resource/", inner)
 	mux.Handle("/.well-known/oauth-protected-resource", inner)
 	mux.Handle("/", spa(cfg.WebDir))
 
-	return &Server{Handler: canonical(cfg, mux), Mux: mux, Kit: kit, Tools: tools, Teams: t, Deps: d}, nil
+	return &Server{Handler: canonical(cfg, mux), Mux: mux, Kit: kit, Tools: tools, Teams: t, Deps: d, Areas: areas}, nil
 }
 
 // newKit is mcpkit on /api/mcp: Pocket ID tokens for this resource, plus the old MCP token (calbot) as legacy token.
@@ -158,8 +172,11 @@ func newKit(cfg *core.Config) (*mcpkit.Kit, error) {
 	if _, ok := os.LookupEnv("MCPKIT_ISSUER"); !ok {
 		kc.Issuer = "https://auth.srino.net"
 	}
-	if _, ok := os.LookupEnv("MCPKIT_GROUPS"); !ok {
+	if g, ok := os.LookupEnv("MCPKIT_GROUPS"); !ok {
 		kc.Groups = []string{"personal"}
+	} else if len(kc.Groups) == 0 {
+		// set but naming no group ("" or ","): refused instead of letting every signed-in user in
+		return nil, fmt.Errorf("MCPKIT_GROUPS is set but names no group: %q", g)
 	}
 	kc.LegacyTokens["mcp-token"] = cfg.MCPToken
 	kc.Instructions = Instructions
@@ -168,15 +185,10 @@ func newKit(cfg *core.Config) (*mcpkit.Kit, error) {
 	return mcpkit.New(kc)
 }
 
+// annotations are only readOnlyHint, like Python: a tool that writes stays destructive by the MCP default.
+// (go-sdk also always sends idempotentHint false, which is the default too.)
 func annotations(k core.Kind) *mcp.ToolAnnotations {
-	f, t := false, true
-	switch k {
-	case core.Read:
-		return &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &f}
-	case core.Write:
-		return &mcp.ToolAnnotations{DestructiveHint: &f, OpenWorldHint: &f}
-	}
-	return &mcp.ToolAnnotations{DestructiveHint: &t, OpenWorldHint: &f}
+	return &mcp.ToolAnnotations{ReadOnlyHint: k == core.Read}
 }
 
 // Schema is the input schema of a tool as the Python server sent it.
@@ -241,12 +253,43 @@ func Call(ctx context.Context, tl core.Tool, props map[string]json.RawMessage, r
 			}
 		}
 	}
+	var gone []string
 	for _, r := range tl.Required {
 		if _, ok := args[r]; !ok {
-			return nil, &core.BadArgs{Msg: fmt.Sprintf("missing required argument: '%s'", r)}
+			gone = append(gone, "'"+r+"'")
 		}
 	}
+	if len(gone) > 0 {
+		return nil, &core.BadArgs{Msg: missingText(tl.Name, gone)}
+	}
 	return tl.Handler(ctx, args)
+}
+
+// pyFuncs are the Python function names behind tools whose name differs (for the TypeError text).
+var pyFuncs = map[string]string{
+	"set_reason": "set_reason_tool", "moodle_course_contents": "course_contents_tool", "moodle_read_file": "read_file_tool",
+	"moodle_upload_link": "upload_link_tool", "upload_link": "upload_link_tool", "moodle_choice": "choice_tool",
+	"moodle_choose": "choose_tool", "moodle_publication": "publication_tool", "moodle_publication_change": "publication_change_tool",
+	"moodle_submit_assignment": "submit_assignment_tool", "books_search": "search_tool", "books_read": "read_tool",
+}
+
+// missingText is Python's TypeError for missing positional arguments, e.g.
+// "send_mail() missing 2 required positional arguments: 'subject' and 'text'".
+func missingText(tool string, gone []string) string {
+	fn := tool
+	if f, ok := pyFuncs[tool]; ok {
+		fn = f
+	}
+	var list string
+	switch len(gone) {
+	case 1:
+		return fmt.Sprintf("%s() missing 1 required positional argument: %s", fn, gone[0])
+	case 2:
+		list = gone[0] + " and " + gone[1]
+	default:
+		list = strings.Join(gone[:len(gone)-1], ", ") + ", and " + gone[len(gone)-1]
+	}
+	return fmt.Sprintf("%s() missing %d required positional arguments: %s", fn, len(gone), list)
 }
 
 func asTool(err error, te *core.ToolError) bool {
@@ -272,7 +315,7 @@ func canonical(cfg *core.Config, h http.Handler) http.Handler {
 			host = r.Host
 		}
 		host, _, _ = strings.Cut(host, ":")
-		p := r.URL.Path
+		p := r.URL.EscapedPath()
 		if cfg.CanonicalHost != "" && strings.HasSuffix(host, ".galsever.com") && host != cfg.CanonicalHost && r.Method == "GET" &&
 			!strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/oauth2/") && p != "/healthz" {
 			q := ""
@@ -292,7 +335,9 @@ func spa(dir string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if r.Method != "GET" && r.Method != "HEAD" {
-			core.WriteJSON(w, 404, map[string]string{"detail": "Not Found"})
+			// the Python catch-all page route only takes GET
+			w.Header().Set("Allow", "GET")
+			core.WriteJSON(w, 405, map[string]string{"detail": "Method Not Allowed"})
 			return
 		}
 		if strings.HasPrefix(p, "api/") {

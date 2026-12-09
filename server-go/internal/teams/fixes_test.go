@@ -245,3 +245,30 @@ func TestMediaSandboxed(t *testing.T) {
 		t.Fatal(w.Code, w.Header(), w.Body.String())
 	}
 }
+
+func TestWriteToolsNeedStrings(t *testing.T) {
+	c, f := newClient(t, func(m, p string, _ map[string]any) (int, any) { return 200, map[string]any{} })
+	a := &Area{C: c, d: core.Deps{Uploads: &core.Uploads{Dir: t.TempDir()}}}
+	tools := map[string]core.Tool{}
+	for _, tl := range a.Tools() {
+		tools[tl.Name] = tl
+	}
+	for name, args := range map[string]core.Args{
+		"send_message":           {"chat_id": "19:a", "text": nil},
+		"send_mail":              {"to": "a@b.at", "subject": json.Number("1"), "text": "x"},
+		"reply_mail":             {"mail_id": "AAMk", "text": []any{"x"}},
+		"turn_in":                {"class_id": nil, "assignment_id": "a"},
+		"undo_turn_in":           {"class_id": "c", "assignment_id": json.Number("5")},
+		"remove_assignment_file": {"class_id": "c", "assignment_id": "a", "resource_id": nil},
+		"add_assignment_file":    {"class_id": "c", "assignment_id": "a", "upload_id": json.Number("1")},
+	} {
+		_, err := tools[name].Handler(context.Background(), args)
+		var bad *core.BadArgs
+		if !errors.As(err, &bad) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if n := len(f.list()); n != 0 {
+		t.Fatal("requests sent:", f.list())
+	}
+}

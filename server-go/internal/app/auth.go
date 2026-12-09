@@ -64,16 +64,39 @@ func (a *auth) routes(mux *http.ServeMux) {
 	})
 	// Android login: the app opens the Pocket ID gate in a Chrome tab with rd= this URL; behind the gate the
 	// request carries the gate cookie, which goes back to the app through its own scheme.
+	// The cookie only leaves on a navigation the browser or the app started itself (Sec-Fetch-Site none or
+	// same-origin, e.g. the Chrome tab the app opens) or on a same-origin POST from the confirm page; a link or
+	// redirect from another site (also the gate's own login redirect) gets the confirm page first.
 	mux.HandleFunc("GET /api/app/handoff", func(w http.ResponseWriter, r *http.Request) {
-		state := r.URL.Query().Get("state")
-		c, err := r.Cookie("_oauth2_proxy")
-		if err != nil || c.Value == "" || state == "" || len([]rune(state)) > 64 {
-			core.WriteJSON(w, 400, core.O{{K: "error", V: "error"}, {K: "detail", V: "no gate session"}})
+		state, cookie, ok := handoffInput(w, r, r.URL.Query().Get("state"))
+		if !ok {
+			return
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site == "none" || site == "same-origin" {
+			handoffRedirect(w, state, cookie)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Location", "com.galsever.school://auth?state="+url.QueryEscape(state)+"&c="+url.QueryEscape(c.Value))
-		w.WriteHeader(http.StatusFound)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' com.galsever.school:; frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>School</title>` +
+			`<form method="post" action="/api/app/handoff" style="display:flex;height:90vh;align-items:center;justify-content:center">` +
+			`<input type="hidden" name="state" value="` + core.HTMLEscape(state) + `">` +
+			`<button style="font:16px system-ui;padding:12px 24px">Weiter zur App</button></form>`))
+	})
+	mux.HandleFunc("POST /api/app/handoff", func(w http.ResponseWriter, r *http.Request) {
+		if !sameOrigin(r) {
+			core.WriteJSON(w, 403, core.O{{K: "error", V: "forbidden"}, {K: "detail", V: "cross-site request"}})
+			return
+		}
+		_ = r.ParseForm()
+		state, cookie, ok := handoffInput(w, r, r.PostForm.Get("state"))
+		if !ok {
+			return
+		}
+		handoffRedirect(w, state, cookie)
 	})
 	mux.Handle("POST /api/auth/login", core.H(func(w http.ResponseWriter, r *http.Request) error {
 		p, err := core.ReadBody(r)
@@ -94,7 +117,7 @@ func (a *auth) routes(mux *http.ServeMux) {
 		if many {
 			return core.Errf(429, "too_many_attempts", "Try again later")
 		}
-		if !hmac.Equal([]byte(core.Args(p).Str("password")), []byte(a.cfg.AppPassword)) {
+		if a.cfg.AppPassword == "" || !hmac.Equal([]byte(core.Args(p).Str("password")), []byte(a.cfg.AppPassword)) {
 			a.mu.Lock()
 			a.failed = append(a.failed, now)
 			a.mu.Unlock()
@@ -111,4 +134,28 @@ func (a *auth) routes(mux *http.ServeMux) {
 		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(0, 0)})
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+func handoffInput(w http.ResponseWriter, r *http.Request, state string) (string, string, bool) {
+	c, err := r.Cookie("_oauth2_proxy")
+	if err != nil || c.Value == "" || state == "" || len([]rune(state)) > 64 {
+		core.WriteJSON(w, 400, core.O{{K: "error", V: "error"}, {K: "detail", V: "no gate session"}})
+		return "", "", false
+	}
+	return state, c.Value, true
+}
+
+func handoffRedirect(w http.ResponseWriter, state, cookie string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Location", "com.galsever.school://auth?state="+url.QueryEscape(state)+"&c="+url.QueryEscape(cookie))
+	w.WriteHeader(http.StatusFound)
+}
+
+// sameOrigin: the browser says the request comes from this site (Sec-Fetch-Site, else Origin against the host).
+func sameOrigin(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "same-origin"
+	}
+	o := r.Header.Get("Origin")
+	return o != "" && o == core.RequestOrigin(r)
 }

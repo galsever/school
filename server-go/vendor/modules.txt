@@ -1,4 +1,4 @@
-# github.com/agexs-dev/agexs v0.17.63-0.20261208170509-7ae23e4e3ec0
+# github.com/agexs-dev/agexs v0.17.64-0.20261209063303-0f32c97f4253
 ## explicit; go 1.27.4
 github.com/agexs-dev/agexs/mcpkit
 # github.com/dustin/go-humanize v1.1.0

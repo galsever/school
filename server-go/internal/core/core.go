@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -35,6 +36,9 @@ func LoadConfig() (*Config, error) {
 		CanonicalHost: os.Getenv("CANONICAL_HOST"),
 		AppAuth:       env("APP_AUTH", "password"),
 	}
+	if c.AppAuth != "none" && c.AppAuth != "password" {
+		return nil, fmt.Errorf("APP_AUTH must be none or password, not %q", c.AppAuth)
+	}
 	if err := os.MkdirAll(c.DataDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -46,6 +50,9 @@ func LoadConfig() (*Config, error) {
 	if c.AppPassword == "" && c.AppAuth == "password" {
 		if c.AppPassword, err = c.SecretFile("app-password", func() string { return RandToken(18) }); err != nil {
 			return nil, err
+		}
+		if c.AppPassword == "" {
+			return nil, fmt.Errorf("APP_AUTH=password with an empty password (%s)", c.Path("app-password"))
 		}
 	}
 	if c.MCPToken, err = c.SecretFile("mcp-token", func() string { return RandToken(36) }); err != nil {

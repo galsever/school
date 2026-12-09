@@ -1,6 +1,6 @@
 # API
 
-All JSON unless noted. Errors: `{"error": code, "detail": text}`.
+All JSON unless noted. Errors: `{"error": code, "detail": text}`. JSON request bodies need `Content-Type: application/json` (Go server: anything else is a 400).
 
 | Status | Code | Meaning |
 |---|---|---|
@@ -19,7 +19,8 @@ The website does not retry 400, 401, 404 and 409. Types: `web/src/lib/types.ts`.
 | GET | `/healthz` | `{ok: true}` |
 | GET | `/api/auth/me` | `{authenticated}` (always true with `APP_AUTH=none`) |
 | POST | `/api/auth/login`, `/api/auth/logout` | app password mode only |
-| GET | `/api/app/handoff?state=` | Android login: hands the Pocket ID gate cookie to the app's own URL scheme |
+| GET | `/api/app/handoff?state=` | Android login: hands the Pocket ID gate cookie to the app's own URL scheme (Go server: only on a navigation with `Sec-Fetch-Site: none` or `same-origin`, e.g. the app's Chrome tab; otherwise a page with one button that posts the form below) |
+| POST | `/api/app/handoff` | Go server: form `state=`, same-origin only (Sec-Fetch-Site or Origin), then the same redirect |
 | GET | `/api/ms/status` | `{connected: true, me}` or `{connected: false, device}` |
 | POST | `/api/ms/device` | starts device login: `{state, userCode, url, expiresAt}` |
 | GET | `/api/ms/device` | device login state: `pending`, `done`, `failed`, `expired` |

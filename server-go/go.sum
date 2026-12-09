@@ -1,5 +1,5 @@
-github.com/agexs-dev/agexs v0.17.63-0.20261208170509-7ae23e4e3ec0 h1:0Dxk3iHK/Vg/IYhc/ZYNNaEsHyBry3bXdt4O7sp+Nz4=
-github.com/agexs-dev/agexs v0.17.63-0.20261208170509-7ae23e4e3ec0/go.mod h1:0iI7AxdRo3sNV52LJjVkR+Hzg5eQhG9U/uti3YB8bIo=
+github.com/agexs-dev/agexs v0.17.64-0.20261209063303-0f32c97f4253 h1:qK3xlyRIO9t1B/ZkrmfABHatkmZXk5IHXd2iAtnEIjc=
+github.com/agexs-dev/agexs v0.17.64-0.20261209063303-0f32c97f4253/go.mod h1:0iI7AxdRo3sNV52LJjVkR+Hzg5eQhG9U/uti3YB8bIo=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/go-pdf/fpdf v0.9.0 h1:PPvSaUuo1iMi9KkaAn90NuKi+P4gwMedWPHhj8YlJQw=

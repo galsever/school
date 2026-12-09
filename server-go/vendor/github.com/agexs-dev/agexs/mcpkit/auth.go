@@ -60,13 +60,17 @@ type authenticator struct {
 	issuer   string
 	resource string
 	groups   []string
-	legacy   map[string][]byte
+	legacy   map[string][32]byte
 	client   *http.Client
 	now      func() time.Time
 
 	discoverMu  sync.Mutex
 	keys        *keySet
 	userinfoURL string
+	// discoverErr and discoverAt keep a failed discovery for discoverRetry, so bad tokens do not each
+	// trigger a request to the issuer while it is down.
+	discoverErr error
+	discoverAt  time.Time
 
 	cacheMu sync.Mutex
 	cache   map[[32]byte]cachedGroups
@@ -82,10 +86,11 @@ type cachedGroups struct {
 func trimSlash(s string) string { return strings.TrimRight(s, "/") }
 
 func newAuthenticator(cfg Config) *authenticator {
-	legacy := map[string][]byte{}
+	// Hashed, so the compare takes the same time whatever the length of the sent token.
+	legacy := map[string][32]byte{}
 	for name, tok := range cfg.LegacyTokens {
 		if len(tok) >= 24 {
-			legacy[name] = []byte(tok)
+			legacy[name] = sha256.Sum256([]byte(tok))
 		}
 	}
 	client := cfg.HTTPClient
@@ -110,6 +115,22 @@ func (a *authenticator) discover(ctx context.Context) (*keySet, string, error) {
 	if a.keys != nil {
 		return a.keys, a.userinfoURL, nil
 	}
+	if a.discoverErr != nil && a.now().Sub(a.discoverAt) < discoverRetry {
+		return nil, "", a.discoverErr
+	}
+	ks, ui, err := a.discoverOnce(ctx)
+	if err != nil {
+		a.discoverErr, a.discoverAt = err, a.now()
+		return nil, "", err
+	}
+	a.keys, a.userinfoURL, a.discoverErr = ks, ui, nil
+	return ks, ui, nil
+}
+
+// discoverRetry is how long a failed issuer discovery is reused before the next try.
+const discoverRetry = 15 * time.Second
+
+func (a *authenticator) discoverOnce(ctx context.Context) (*keySet, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.issuer+"/.well-known/openid-configuration", nil)
 	if err != nil {
 		return nil, "", err
@@ -133,19 +154,18 @@ func (a *authenticator) discover(ctx context.Context) (*keySet, string, error) {
 	if trimSlash(meta.Issuer) != a.issuer || meta.JWKSURI == "" {
 		return nil, "", errors.New("issuer discovery: issuer mismatch or no jwks_uri")
 	}
-	a.keys = newKeySet(meta.JWKSURI, a.client)
-	a.userinfoURL = meta.Userinfo
-	return a.keys, a.userinfoURL, nil
+	return newKeySet(meta.JWKSURI, a.client), meta.Userinfo, nil
 }
 
 func (a *authenticator) legacyName(token string) string {
-	got := []byte(token)
+	got := sha256.Sum256([]byte(token))
+	found := ""
 	for name, want := range a.legacy {
-		if subtle.ConstantTimeCompare(got, want) == 1 {
-			return name
+		if subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
+			found = name
 		}
 	}
-	return ""
+	return found
 }
 
 // verify is the go-sdk TokenVerifier. A bad token unwraps to auth.ErrInvalidToken (401 + WWW-Authenticate).

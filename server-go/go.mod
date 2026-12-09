@@ -3,7 +3,7 @@ module github.com/galsever/school/server-go
 go 1.27.4
 
 require (
-	github.com/agexs-dev/agexs v0.17.63-0.20261208170509-7ae23e4e3ec0
+	github.com/agexs-dev/agexs v0.17.64-0.20261209063303-0f32c97f4253
 	github.com/go-pdf/fpdf v0.9.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	golang.org/x/net v0.64.0
