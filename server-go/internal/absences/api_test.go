@@ -238,7 +238,11 @@ func TestAttachmentName(t *testing.T) {
 		"Entschuldigung_Test_Person_2026-10-06.pdf": `attachment; filename="Entschuldigung_Test_Person_2026-10-06.pdf"`,
 		"Entschuldigung_Jörg_Müller-Weiß_2026-10-06.pdf": `attachment; filename="Entschuldigung_Joerg_Mueller-Weiss_2026-10-06.pdf"; ` +
 			`filename*=UTF-8''Entschuldigung_J%C3%B6rg_M%C3%BCller-Wei%C3%9F_2026-10-06.pdf`,
-		`a"b;c Ł.pdf`: `attachment; filename="a_b;c _.pdf"; filename*=UTF-8''a%22b%3Bc%20%C5%81.pdf`,
+		`a"b;c Ł.pdf`: `attachment; filename="a_b;c L.pdf"; filename*=UTF-8''a%22b%3Bc%20%C5%81.pdf`,
+		// DEL is escaped, letters NFKD leaves alone are spelled, anything else is _
+		"a\x7fb.pdf":          `attachment; filename="a_b.pdf"; filename*=UTF-8''a%7Fb.pdf`,
+		"Đorđe_Øre_Ærø_€.pdf": `attachment; filename="Dorde_Ore_AEro__.pdf"; filename*=UTF-8''%C4%90or%C4%91e_%C3%98re_%C3%86r%C3%B8_%E2%82%AC.pdf`,
+		"Šćž ő ł.pdf":         `attachment; filename="Scz o l.pdf"; filename*=UTF-8''%C5%A0%C4%87%C5%BE%20%C5%91%20%C5%82.pdf`,
 	} {
 		if got := attachment(in); got != want {
 			t.Errorf("%s: %s", in, got)

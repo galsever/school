@@ -141,7 +141,7 @@ func (a *Absences) httpReason(r *http.Request) (any, error) {
 func attachment(name string) string {
 	ascii := true
 	for i := 0; i < len(name); i++ {
-		if c := name[i]; c >= 0x80 || c < 0x20 || c == '"' || c == '\\' {
+		if c := name[i]; c >= 0x7f || c < 0x20 || c == '"' || c == '\\' { // 0x7f: DEL is no header text
 			ascii = false
 			break
 		}
@@ -180,9 +180,6 @@ func extValue(s string) string {
 	}
 	return b.String()
 }
-
-var spelled = map[rune]string{'ä': "ae", 'ö': "oe", 'ü': "ue", 'Ä': "Ae", 'Ö': "Oe", 'Ü': "Ue", 'ß': "ss",
-	'é': "e", 'è': "e", 'á': "a", 'à': "a", 'í': "i", 'ó': "o", 'ú': "u", 'ç': "c", 'ñ': "n", 'š': "s", 'č': "c", 'ž': "z", 'ć': "c", 'đ': "d"}
 
 func (a *Absences) pdf(w http.ResponseWriter, dates []string) error {
 	pdf, name, err := a.buildLetter(dates)

@@ -121,6 +121,11 @@ func (s *Session) save(refresh string) {
 func (s *Session) Logout() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.logoutLocked()
+}
+
+// logoutLocked is Logout with s.mu held.
+func (s *Session) logoutLocked() {
 	s.refresh = ""
 	s.access = map[string]access{}
 	s.skype = nil
@@ -269,11 +274,10 @@ func (s *Session) Token(ctx context.Context, scope string) (string, error) {
 		s.log.Warn("token refresh failed", "error", body["error"], "codes", body["error_codes"])
 		if e := body["error"]; e == "invalid_grant" || e == "interaction_required" {
 			s.mu.Lock()
-			same := s.account == account && s.refresh == refresh
-			s.mu.Unlock()
-			if same { // not when a new login came in meanwhile
-				s.Logout()
+			if s.account == account && s.refresh == refresh { // not when a new login came in meanwhile
+				s.logoutLocked() // in the same lock section: no login can slip in between check and logout
 			}
+			s.mu.Unlock()
 			return "", notConnected{}
 		}
 		msg, _ := body["error_description"].(string)

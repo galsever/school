@@ -272,3 +272,41 @@ func TestWriteToolsNeedStrings(t *testing.T) {
 		t.Fatal("requests sent:", f.list())
 	}
 }
+
+// invalid_grant logs the account out, with the same-account check and the logout in one lock section; a new
+// login that came in during the refresh stays.
+func TestInvalidGrantLogsOutOnlyTheSameAccount(t *testing.T) {
+	for _, newLogin := range []bool{false, true} {
+		started, release := make(chan struct{}, 1), make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			started <- struct{}{}
+			<-release
+			w.WriteHeader(400)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
+		}))
+		file := filepath.Join(t.TempDir(), "tokens.json")
+		_ = os.WriteFile(file, []byte(`{"refresh_token": "rt1"}`), 0o600)
+		s := NewSession(file, Endpoints{Authority: srv.URL}, slog.Default())
+		done := make(chan error, 1)
+		go func() { _, err := s.Token(context.Background(), Spaces); done <- err }()
+		<-started
+		if newLogin {
+			s.mu.Lock()
+			s.account++
+			s.save("new")
+			s.mu.Unlock()
+		}
+		close(release)
+		if _, ok := (<-done).(notConnected); !ok {
+			t.Fatal("not notConnected")
+		}
+		b, _ := os.ReadFile(file)
+		if newLogin && (!s.Connected() || string(b) != `{"refresh_token":"new"}`) {
+			t.Fatal("new login dropped", string(b))
+		}
+		if !newLogin && (s.Connected() || len(b) != 0) {
+			t.Fatal("still connected", string(b))
+		}
+		srv.Close()
+	}
+}
