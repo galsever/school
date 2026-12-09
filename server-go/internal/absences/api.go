@@ -50,7 +50,7 @@ func New(d core.Deps) (*Absences, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Absences{d: d, db: db, untis: defaultWebuntis(), now: time.Now, tt: ttState{cache: map[string]ttHit{}}}, nil
+	return &Absences{d: d, db: db, untis: defaultWebuntis(), now: time.Now, tt: ttState{cache: map[string]ttHit{}, gate: make(chan struct{}, 1)}}, nil
 }
 
 // Close closes the database.

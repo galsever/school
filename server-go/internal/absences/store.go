@@ -418,20 +418,17 @@ func (a *Absences) pull() (SyncStatus, error) {
 	if err := a.setMeta("last_attempt", ptr(utcISO(a.now()))); err != nil {
 		return SyncStatus{}, err
 	}
-	// the timetable tools log in with the same login: one at a time, and the block is checked inside the
-	// lock, so a wrong stored password is tried once
-	a.tt.lock.Lock()
-	defer a.tt.lock.Unlock()
-	login := a.loadLogin()
-	if login == nil {
-		return a.syncStatus(), nil
-	}
-	if b := a.getMeta("auth_blocked"); b != nil && *b == loginHash(login) {
-		return a.syncStatus(), nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	raw, err := a.untis.fetchSnapshot(ctx, login.Server, login.School, login.User, login.Password, a.today(), a.now())
+	login := a.loadLogin()
+	s, err := a.untisLogin(ctx) // the gate is held for the login only, not the whole pull
+	if errors.Is(err, errNoLogin) || errors.Is(err, errBlocked) {
+		return a.syncStatus(), nil
+	}
+	var raw core.O
+	if err == nil {
+		raw, err = a.untis.fetchSnapshot(ctx, s, a.today(), a.now())
+	}
 	var ue *UntisError
 	switch {
 	case err == nil:
@@ -441,7 +438,7 @@ func (a *Absences) pull() (SyncStatus, error) {
 		at, _ := raw.Get("fetchedAt")
 		_ = a.setMeta("last_sync", ptr(at.(string)))
 		_ = a.setMeta("last_error", nil)
-	case errors.As(err, &ue) && ue.BadCredentials():
+	case errors.As(err, &ue) && ue.BadCredentials() && login != nil:
 		_ = a.setMeta("auth_blocked", ptr(loginHash(login)))
 		_ = a.setMeta("last_error", ptr("WebUntis rejects the stored login"))
 	case errors.As(err, &ue):

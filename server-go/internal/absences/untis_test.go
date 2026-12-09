@@ -1,8 +1,10 @@
 package absences
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +26,7 @@ type fakeUntis struct {
 	mu     sync.Mutex
 	calls  []string
 	slow   time.Duration // authenticate takes this long
+	hold   chan struct{} // getHolidays (only the absence sync asks it) waits for this when set
 }
 
 func newFake(t *testing.T) *fakeUntis {
@@ -63,6 +66,9 @@ func newFake(t *testing.T) *fakeUntis {
 		case "getCurrentSchoolyear":
 			res(raw["schoolyear"])
 		case "getHolidays":
+			if f.hold != nil {
+				<-f.hold
+			}
 			res(raw["holidays"])
 		case "getTimegridUnits":
 			res(raw["timegrid"])
@@ -410,5 +416,46 @@ func TestSyncPanicIsAnError(t *testing.T) {
 	// the lock shared with the timetable tools was released
 	if _, err := call(t, a, "timetable", core.Args{"from": "2026-10-06", "to": "2026-10-06"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// D8: the shared WebUntis gate covers the login only: a timetable tool runs while a long sync pulls, and
+// waiting for the gate ends with the request.
+func TestTimetableRunsDuringASyncAndGateWaitIsCancellable(t *testing.T) {
+	a := newArea(t, vienna12("2026-10-06"))
+	f := withFake(t, a)
+	_ = a.saveLogin(&Login{"spengergasse.webuntis.com", "spengergasse", "u", "p", ""})
+	f.hold = make(chan struct{})
+	done := make(chan error, 1)
+	go func() { _, err := a.sync(context.Background(), true); done <- err }()
+	for f.logins.Load() == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := make(chan error, 1)
+	go func() {
+		_, err := call(t, a, "timetable", core.Args{"from": "2026-10-06", "to": "2026-10-06"})
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the timetable waits for the whole sync")
+	}
+	close(f.hold)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	a.tt.gate <- struct{}{} // a login in progress
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := a.fetch(ctx, "other", func(*session) (any, error) { return nil, nil })
+	<-a.tt.gate
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
+		t.Fatal(err, time.Since(start))
 	}
 }

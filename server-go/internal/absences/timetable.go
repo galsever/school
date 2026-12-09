@@ -28,7 +28,7 @@ type ttHit struct {
 }
 
 type ttState struct {
-	lock    sync.Mutex // one WebUntis session at a time: timetable tools and the absence sync (pull)
+	gate    chan struct{} // one WebUntis login at a time (timetable tools and the absence sync), see untisLogin
 	cacheMu sync.Mutex
 	cache   map[string]ttHit
 }
@@ -43,34 +43,53 @@ func (a *Absences) ttCached(key string) (any, bool) {
 	return nil, false
 }
 
+var (
+	errNoLogin = errors.New("no WebUntis login")
+	errBlocked = errors.New("WebUntis rejected the stored login")
+)
+
+// untisLogin logs in with the stored login. Only the login and the auth_blocked check are serialised (the
+// timetable tools and the absence sync share the login, so a wrong stored password is tried once); the work
+// with the session runs without the gate. Waiting for the gate ends with ctx.
+func (a *Absences) untisLogin(ctx context.Context) (*session, error) {
+	select {
+	case a.tt.gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-a.tt.gate }()
+	login := a.loadLogin()
+	if login == nil {
+		return nil, errNoLogin
+	}
+	if b := a.getMeta("auth_blocked"); b != nil && *b == loginHash(login) {
+		return nil, errBlocked
+	}
+	s, err := a.untis.login(ctx, login.Server, login.School, login.User, login.Password)
+	var ue *UntisError
+	if errors.As(err, &ue) && ue.BadCredentials() {
+		_ = a.setMeta("auth_blocked", ptr(loginHash(login)))
+		_ = a.setMeta("last_error", ptr("WebUntis rejects the stored login"))
+		return nil, errBlocked
+	}
+	return s, err
+}
+
 // fetch runs job with one login + logout, cached per key.
 func (a *Absences) fetch(ctx context.Context, key string, job func(*session) (any, error)) (any, error) {
 	if v, ok := a.ttCached(key); ok {
 		return v, nil
 	}
-	a.tt.lock.Lock()
-	defer a.tt.lock.Unlock()
-	if v, ok := a.ttCached(key); ok {
-		return v, nil
-	}
-	login := a.loadLogin()
-	if login == nil {
-		return nil, &core.Fail{Msg: "WebUntis login not set up: the owner enters it in the school hub Settings"}
-	}
-	if b := a.getMeta("auth_blocked"); b != nil && *b == loginHash(login) {
-		return nil, &core.Fail{Msg: blockedMsg}
-	}
-	s, err := a.untis.login(ctx, login.Server, login.School, login.User, login.Password)
+	s, err := a.untisLogin(ctx)
 	var ue *UntisError
-	if errors.As(err, &ue) {
-		if ue.BadCredentials() {
-			_ = a.setMeta("auth_blocked", ptr(loginHash(login)))
-			_ = a.setMeta("last_error", ptr("WebUntis rejects the stored login"))
-			return nil, &core.Fail{Msg: blockedMsg}
-		}
+	switch {
+	case errors.Is(err, errNoLogin):
+		return nil, &core.Fail{Msg: "WebUntis login not set up: the owner enters it in the school hub Settings"}
+	case errors.Is(err, errBlocked):
+		return nil, &core.Fail{Msg: blockedMsg}
+	case errors.As(err, &ue):
 		return nil, &core.Fail{Msg: "WebUntis: " + ue.Error()}
-	}
-	if err != nil {
+	case err != nil:
 		return nil, err
 	}
 	out, err := job(s)

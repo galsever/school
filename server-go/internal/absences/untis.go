@@ -362,11 +362,8 @@ func (w webuntis) checkLogin(ctx context.Context, server, school, user, password
 }
 
 // fetchSnapshot is everything the absence pages need, as the raw WebUntis shapes (dates YYYYMMDD, times HHMM).
-func (w webuntis) fetchSnapshot(ctx context.Context, server, school, user, password, today string, now time.Time) (core.O, error) {
-	s, err := w.login(ctx, server, school, user, password)
-	if err != nil {
-		return nil, err
-	}
+// It logs s out at the end.
+func (w webuntis) fetchSnapshot(ctx context.Context, s *session, today string, now time.Time) (core.O, error) {
 	defer s.logout(context.WithoutCancel(ctx))
 	schoolyear, err := s.rpc(ctx, "getCurrentSchoolyear", nil)
 	if err != nil {
