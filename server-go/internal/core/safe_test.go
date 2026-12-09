@@ -137,3 +137,14 @@ func TestStrictArgs(t *testing.T) {
 		t.Fatal(i, err)
 	}
 }
+
+func TestCatchPanic(t *testing.T) {
+	var err error
+	func() {
+		defer CatchPanic(&err)
+		panic("kaputt")
+	}()
+	if err == nil || !strings.Contains(err.Error(), "kaputt") {
+		t.Fatal(err)
+	}
+}

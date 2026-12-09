@@ -184,3 +184,11 @@ func atoiPy(s string) (int, error) {
 	}
 	return i, nil
 }
+
+// CatchPanic turns a panic into *err; use it as `defer core.CatchPanic(&errs[i])` in request fan-out goroutines.
+func CatchPanic(err *error) {
+	if r := recover(); r != nil {
+		slog.Error("goroutine panicked", "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+		*err = fmt.Errorf("internal error: %v", r)
+	}
+}
