@@ -2,7 +2,10 @@ name: school
 
 services:
   app:
-    build: .
+    # Go server (server-go/). Rollback to the Python server: `build: .` again; /data stays compatible.
+    build:
+      context: .
+      dockerfile: Dockerfile.go
     restart: unless-stopped
     environment:
       # No own login: Pocket ID gate in front (personal-infra apps/school-hub), and only the k3s nodes
