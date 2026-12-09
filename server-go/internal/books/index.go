@@ -2,6 +2,7 @@ package books
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -80,8 +81,13 @@ func (b *Books) deleteText(db *sql.DB, id int) error {
 	return tx.Commit()
 }
 
-// StoreText replaces the text of a book.
-func (b *Books) StoreText(id int, pages []TextPage) error {
+// StoreText replaces the text of a book; nothing when ctx (the download) was cancelled, e.g. by Remove.
+func (b *Books) StoreText(ctx context.Context, id int, pages []TextPage) error {
+	b.textMu.Lock()
+	defer b.textMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	db, err := b.index()
 	if err != nil {
 		return err

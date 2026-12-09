@@ -220,37 +220,43 @@ func (m *Moodle) upload(ctx context.Context, itemID int64, src source) (int64, e
 			return 0, err
 		}
 		defer f.Close()
-		pr, pw := io.Pipe()
-		mw := multipart.NewWriter(pw)
-		go func() {
-			err := func() error {
-				for _, kv := range [][2]string{{"token", token}, {"filearea", "draft"}, {"itemid", strconv.FormatInt(itemID, 10)}} {
-					if err := mw.WriteField(kv[0], kv[1]); err != nil {
-						return err
-					}
-				}
-				w, err := mw.CreateFormFile("file_1", src.Name)
-				if err != nil {
-					return err
-				}
-				if _, err := io.Copy(w, f); err != nil {
-					return err
-				}
-				return mw.Close()
-			}()
-			pw.CloseWithError(err)
-		}()
-		cctx, cancel := context.WithTimeout(ctx, 300*time.Second)
-		defer cancel()
-		req, err := http.NewRequestWithContext(cctx, "POST", l.URL+"/webservice/upload.php", pr)
-		if err != nil {
-			pr.Close()
+		// Multipart head and tail are built in memory and the file streams between them, so the
+		// request carries a Content-Length like Python's (PHP may leave $_FILES empty without one).
+		size := int64(len(src.Data))
+		if osf, ok := f.(*os.File); ok {
+			st, err := osf.Stat()
+			if err != nil {
+				return 0, err
+			}
+			size = st.Size()
+		}
+		var head bytes.Buffer
+		mw := multipart.NewWriter(&head)
+		for _, kv := range [][2]string{{"token", token}, {"filearea", "draft"}, {"itemid", strconv.FormatInt(itemID, 10)}} {
+			if err := mw.WriteField(kv[0], kv[1]); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := mw.CreateFormFile("file_1", src.Name); err != nil {
 			return 0, err
 		}
+		headLen := head.Len()
+		if err := mw.Close(); err != nil {
+			return 0, err
+		}
+		tail := append([]byte(nil), head.Bytes()[headLen:]...)
+		head.Truncate(headLen)
+		payload := io.MultiReader(bytes.NewReader(head.Bytes()), io.LimitReader(f, size), bytes.NewReader(tail))
+		cctx, cancel := context.WithTimeout(ctx, 300*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(cctx, "POST", l.URL+"/webservice/upload.php", payload)
+		if err != nil {
+			return 0, err
+		}
+		req.ContentLength = int64(headLen) + size + int64(len(tail))
 		req.Header.Set("Content-Type", mw.FormDataContentType())
 		resp, err := m.client.Do(req)
 		if err != nil {
-			pr.Close()
 			return 0, merr("network", "Upload failed: %s", netErr(err))
 		}
 		defer resp.Body.Close()

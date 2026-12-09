@@ -21,7 +21,7 @@ var loginTokenRe = regexp.MustCompile(`name="logintoken" value="([^"]+)"`)
 // webLogin opens a browser-like session on the Moodle website, logged in with the stored password (memory only).
 func (m *Moodle) webLogin(ctx context.Context, l *Login) (*http.Client, error) {
 	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Transport: m.client.Transport, Jar: jar}
+	c := &http.Client{Transport: idleTimeout{m.client.Transport, m.webTimeout}, Jar: jar}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	get := func(method, u string, form url.Values) (*http.Response, []byte, error) {
@@ -62,6 +62,48 @@ func (m *Moodle) webLogin(ctx context.Context, l *Login) (*http.Client, error) {
 		return nil, &Error{"Moodle refuses the website login", "web_login"}
 	}
 	return c, nil
+}
+
+// idleTimeout gives up a website request when the answer or the next body bytes take longer than d,
+// like httpx's timeout=60 in Python (a total limit would cut long file streams).
+type idleTimeout struct {
+	rt http.RoundTripper
+	d  time.Duration
+}
+
+func (t idleTimeout) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancel(req.Context())
+	timer := time.AfterFunc(t.d, cancel)
+	resp, err := t.rt.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		timer.Stop()
+		cancel()
+		return nil, err
+	}
+	timer.Reset(t.d)
+	resp.Body = &idleBody{ReadCloser: resp.Body, timer: timer, cancel: cancel, d: t.d}
+	return resp, nil
+}
+
+type idleBody struct {
+	io.ReadCloser
+	timer  *time.Timer
+	cancel context.CancelFunc
+	d      time.Duration
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.timer.Reset(b.d)
+	}
+	return n, err
+}
+
+func (b *idleBody) Close() error {
+	b.timer.Stop()
+	b.cancel()
+	return b.ReadCloser.Close()
 }
 
 // webPage is an answer of the website; Body must be closed.

@@ -563,11 +563,22 @@ func (b *Books) Ensure(book Remote, force bool) {
 		close(j.done)
 		return
 	}
-	go func() {
+	// a download that cannot start (not connected, blocked login) is an error at once, like Python
+	// where the task fails before the open route answers
+	if err := b.loginUsable(); err != nil {
+		b.failed(book.ID, m, err)
+		b.mu.Lock()
+		delete(b.progress, book.ID)
+		b.mu.Unlock()
+		cancel()
+		close(j.done)
+		return
+	}
+	core.Go("books download", b.log, func() {
 		defer close(j.done)
 		defer cancel()
 		b.download(ctx, book, m, old)
-	}()
+	})
 }
 
 func (b *Books) startDownload(book Remote) (*Meta, *Meta, error) {
@@ -653,13 +664,23 @@ func (b *Books) download(ctx context.Context, book Remote, m *Meta, old *Meta) {
 		delete(b.progress, id)
 		b.mu.Unlock()
 	}()
-	err := b.downloadSteps(ctx, book, m, old)
+	var err error
+	func() {
+		// a panic is a failed download with an error meta.json (Python: except Exception), not a dead server
+		defer core.CatchPanic(&err)
+		err = b.downloadSteps(ctx, book, m, old)
+	}()
 	if err == nil {
 		return
 	}
 	if ctx.Err() != nil { // removed: nothing more is written
 		return
 	}
+	b.failed(id, m, err)
+}
+
+// failed stores the error of a download in its meta.
+func (b *Books) failed(id int, m *Meta, err error) {
 	var be *Error
 	msg := core.Clip(err.Error(), 300)
 	if errors.As(err, &be) {
@@ -813,7 +834,12 @@ func (b *Books) downloadSteps(ctx context.Context, book Remote, m *Meta, old *Me
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				if err := fetchPage(n, keepRaw); err != nil {
+				var err error
+				func() {
+					defer core.CatchPanic(&err)
+					err = fetchPage(n, keepRaw)
+				}()
+				if err != nil {
 					once.Do(func() { first = err })
 				}
 			}()
@@ -852,7 +878,7 @@ func (b *Books) downloadSteps(ctx context.Context, book Remote, m *Meta, old *Me
 	for _, tp := range textPages {
 		hasText = hasText || len(tp.Runs) > 0
 	}
-	if err := b.StoreText(id, textPages); err != nil {
+	if err := b.StoreText(ctx, id, textPages); err != nil {
 		return err
 	}
 	infos := func() []PageInfo {
@@ -902,7 +928,7 @@ func (b *Books) downloadSteps(ctx context.Context, book Remote, m *Meta, old *Me
 			}
 			out = append(out, tp)
 		}
-		if err := b.StoreText(id, out); err != nil {
+		if err := b.StoreText(ctx, id, out); err != nil {
 			return err
 		}
 	}

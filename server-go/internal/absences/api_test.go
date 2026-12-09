@@ -159,6 +159,21 @@ func TestSetReasonNewOpenDaysAndExcusePDF(t *testing.T) {
 	if err != nil || got != `{"date": "2026-09-29", "reason": "Bus kam nicht"}` {
 		t.Fatal(got, err)
 	}
+	// M3: null or a number never changes the saved reason
+	for _, bad := range []core.Args{{"date": "2026-09-29", "reason": nil}, {"date": "2026-09-29", "reason": json.Number("42")}, {"date": nil, "reason": "x"}} {
+		if got, _ := call(t, a, "set_reason", bad); !strings.HasPrefix(got, "Bad arguments: ") || !strings.Contains(got, "must be a string") {
+			t.Fatal(bad, got)
+		}
+	}
+	if got, _ := call(t, a, "absence_days", nil); !strings.Contains(got, `"reason": "Bus kam nicht"`) {
+		t.Fatal("reason changed", got)
+	}
+	// M6: dates with null or a number
+	for _, bad := range [][]any{{nil}, {"2026-09-29", json.Number("2026")}} {
+		if got, _ := call(t, a, "excuse_pdf", core.Args{"dates": bad}); got != "Bad arguments: dates are YYYY-MM-DD" {
+			t.Fatal(bad, got)
+		}
+	}
 	got, err = call(t, a, "excuse_pdf", core.Args{"dates": []any{"2026-09-29", "2026-01-01"}})
 	if err != nil {
 		t.Fatal(got)
@@ -216,6 +231,19 @@ func do(t *testing.T, mux *http.ServeMux, method, path, body string) *httptest.R
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	return w
+}
+
+func TestAttachmentName(t *testing.T) {
+	for in, want := range map[string]string{
+		"Entschuldigung_Test_Person_2026-10-06.pdf": `attachment; filename="Entschuldigung_Test_Person_2026-10-06.pdf"`,
+		"Entschuldigung_Jörg_Müller-Weiß_2026-10-06.pdf": `attachment; filename="Entschuldigung_Joerg_Mueller-Weiss_2026-10-06.pdf"; ` +
+			`filename*=UTF-8''Entschuldigung_J%C3%B6rg_M%C3%BCller-Wei%C3%9F_2026-10-06.pdf`,
+		`a"b;c Ł.pdf`: `attachment; filename="a_b;c _.pdf"; filename*=UTF-8''a%22b%3Bc%20%C5%81.pdf`,
+	} {
+		if got := attachment(in); got != want {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
 }
 
 func TestRoutes(t *testing.T) {

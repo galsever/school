@@ -110,6 +110,10 @@ func (f *fakeMoodle) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, ans)
 	case p == "/webservice/upload.php":
+		// PHP needs a Content-Length for $_FILES; Python sends one, so must we (no chunked body).
+		if r.ContentLength <= 0 || len(r.TransferEncoding) > 0 {
+			f.t.Errorf("upload without Content-Length (%d, %v)", r.ContentLength, r.TransferEncoding)
+		}
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			f.t.Errorf("upload: %v", err)
 		}
@@ -1109,4 +1113,154 @@ func TestHomeAndToolShapes(t *testing.T) {
 func TestRelative(t *testing.T) {
 	eq(t, []string{relative(30), relative(-120), relative(3*3600 + 61), relative(-(3*86400 + 5*3600))}, []string{"now", "2m ago", "in 3h 1m", "3d 5h ago"})
 	eq(t, date(ptr("2027-01-15T08:00:00Z")), "2027-01-15 09:00")
+}
+
+// D5: the website session gives up when Moodle stalls (Python: httpx timeout=60), but a slow stream that keeps
+// sending is not cut.
+func TestWebSessionTimeout(t *testing.T) {
+	e := setup(t)
+	e.m.webTimeout = 100 * time.Millisecond
+	e.f.pages["/stall"] = func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(2 * time.Second):
+		case <-r.Context().Done():
+		}
+	}
+	e.f.pages["/trickle"] = func(w http.ResponseWriter, r *http.Request) {
+		for i := 0; i < 5; i++ {
+			_, _ = w.Write([]byte("ab"))
+			w.(http.Flusher).Flush()
+			time.Sleep(40 * time.Millisecond)
+		}
+	}
+	start := time.Now()
+	if _, err := e.m.web(ctx, "/stall", nil); code(err) != "network" || time.Since(start) > time.Second {
+		t.Fatal(err, time.Since(start))
+	}
+	r, err := e.m.web(ctx, "/trickle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.text(); got != "ababababab" {
+		t.Fatal(got)
+	}
+}
+
+// M1, M2, M6: wrong argument types of the write tools and null for required ids are errors, never a write
+// without the file or with id 0.
+func TestToolArgsStrict(t *testing.T) {
+	e := setup(t)
+	e.f.answers["mod_assign_get_assignments"] = map[string]any{"courses": []any{map[string]any{"id": 2, "fullname": "Deutsch", "assignments": []any{assign()}}}}
+	e.f.answers["mod_assign_get_submission_status"] = status(e.base, nil, "", "new", true)
+	n40 := json.Number("40")
+	for _, c := range []struct {
+		tool func(context.Context, core.Args) ([]core.Content, error)
+		args core.Args
+		want string
+	}{
+		// M1: uploads as a string must not submit without the file
+		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "uploads": "abc"}, "uploads must be a list, not 'str'"},
+		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "uploads": nil, "finalize": true}, "uploads must be a list, not 'NoneType'"},
+		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "uploads": []any{json.Number("5")}}, "uploads[0] must be a string, not 'int'"},
+		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "online_text": json.Number("42")}, "online_text must be a string, not 'int'"},
+		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "finalize": "false"}, "finalize must be true or false"},
+		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "replace_files": json.Number("1")}, "replace_files must be true or false"},
+		// M2: uploads or remove as a string must not report success
+		{e.m.publicationChangeTool, core.Args{"cmid": json.Number("9"), "uploads": "abc"}, "uploads must be a list, not 'str'"},
+		{e.m.publicationChangeTool, core.Args{"cmid": json.Number("9"), "remove": "old.pdf"}, "remove must be a list, not 'str'"},
+		// M6: null for a required int is no 0
+		{e.m.publicationChangeTool, core.Args{"cmid": nil, "remove": []any{"a"}}, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"},
+		{e.m.choiceTool, core.Args{"cmid": nil}, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"},
+		{e.m.chooseTool, core.Args{"cmid": nil, "option_ids": []any{json.Number("1")}}, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"},
+		{e.m.chooseTool, core.Args{"cmid": json.Number("9"), "option_ids": json.Number("1")}, "option_ids must be a list, not 'int'"},
+		{e.m.chooseTool, core.Args{"cmid": json.Number("9"), "option_ids": nil}, "option_ids must be a list, not 'NoneType'"},
+		{e.m.publicationTool, core.Args{"cmid": nil}, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"},
+		{e.m.courseContentsTool, core.Args{"course_id": nil}, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"},
+		{e.m.readFileTool, core.Args{"url": nil}, "url must be a string, not 'NoneType'"},
+		{e.m.uploadLinkTool, core.Args{"name": json.Number("3")}, "name must be a string, not 'int'"},
+		// the Python text for a missing argument stays
+		{e.m.choiceTool, core.Args{}, "choice_tool() missing 1 required positional argument: 'cmid'"},
+	} {
+		if _, err := c.tool(ctx, c.args); core.ToolText(err) != "Bad arguments: "+c.want {
+			t.Errorf("%v: %v", c.args, core.ToolText(err))
+		}
+	}
+	for _, fn := range e.f.callNames() {
+		if fn == "mod_assign_save_submission" || fn == "mod_assign_submit_for_grading" || fn == "mod_choice_submit_choice_response" {
+			t.Fatal("wrote with bad arguments:", fn)
+		}
+	}
+	if len(e.f.sent) != 0 {
+		t.Fatal("website touched with bad arguments", e.f.sent)
+	}
+	// integer strings with spaces work like Python's int()
+	if _, err := e.m.submitAssignmentTool(ctx, core.Args{"assignment_id": " 40 ", "online_text": "Hi"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// D3: moodle.json and moodle-token.json are replaced (temp file + rename), never rewritten in place.
+func TestSecretFilesReplaced(t *testing.T) {
+	e := setup(t)
+	if _, err := e.m.Call(ctx, "core_webservice_get_site_info", nil); err != nil { // logs in: writes the token file
+		t.Fatal(err)
+	}
+	paths := []string{e.cfg.Path("moodle.json"), e.cfg.Path("moodle-token.json")}
+	for _, p := range paths {
+		if err := os.Link(p, p+".old"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.f.mu.Lock()
+	e.f.token = "tok2"
+	e.f.mu.Unlock()
+	if err := e.m.SetLogin(ctx, e.base, "me2", "right"); err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range paths {
+		old, _ := os.ReadFile(p + ".old")
+		now, _ := os.ReadFile(p)
+		want := [][2]string{{`"me"`, `"me2"`}, {`"tok1"`, `"tok2"`}}[i]
+		if !strings.Contains(string(old), want[0]) || !strings.Contains(string(now), want[1]) {
+			t.Fatal(p, "rewritten in place")
+		}
+		if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+			t.Fatal(p, fi.Mode())
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(e.cfg.DataDir, ".*.tmp*")); len(left) != 0 {
+		t.Fatal(left)
+	}
+}
+
+type panicRT struct{ next http.RoundTripper }
+
+func (p panicRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/webservice/rest/server.php" {
+		panic("boom")
+	}
+	return p.next.RoundTrip(r)
+}
+
+// D2: a panic in the shared cached call is an error for every waiter (and the server lives on); the next call
+// runs again.
+func TestCachedPanicIsAnError(t *testing.T) {
+	e := setup(t)
+	if _, err := e.m.Call(ctx, "core_webservice_get_site_info", nil); err != nil { // token first
+		t.Fatal(err)
+	}
+	e.m.SetTransport(panicRT{e.f.srv.Client().Transport})
+	if _, err := e.m.Cached(ctx, "core_webservice_get_site_info", nil); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatal(err)
+	}
+	e.m.SetTransport(e.f.srv.Client().Transport)
+	if _, err := e.m.Cached(ctx, "core_webservice_get_site_info", nil); err != nil {
+		t.Fatal(err)
+	}
+	// fan-out: a panic in one branch of the course page is an error, not a crash
+	e.m.SetTransport(panicRT{e.f.srv.Client().Transport})
+	e.m.DropCache()
+	if _, err := e.m.Home(ctx); err == nil {
+		t.Fatal("no error")
+	}
 }

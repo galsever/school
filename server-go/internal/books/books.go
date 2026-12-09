@@ -79,9 +79,10 @@ type Books struct {
 	loginPath string
 	statePath string
 
-	transport http.RoundTripper // tests: a fake digi4school
-	retryWait time.Duration     // pause before a viewer file is tried again after a network error
-	pollEvery time.Duration     // wait_text polling
+	transport  http.RoundTripper // tests: a fake digi4school
+	retryWait  time.Duration     // pause before a viewer file is tried again after a network error
+	pollEvery  time.Duration     // wait_text polling
+	removeWait time.Duration     // Remove waits this long for a running download to stop
 
 	loginMu  sync.Mutex // held while logging in (Python's _login_lock)
 	mu       sync.Mutex // everything below
@@ -95,6 +96,10 @@ type Books struct {
 
 	dbMu sync.Mutex
 	db   *sql.DB
+
+	// textMu is held while a book's text is stored and while a book is removed: a download that outlives
+	// Remove's wait (its ctx is cancelled before) never writes text for a deleted book.
+	textMu sync.Mutex
 }
 
 type job struct {
@@ -118,15 +123,16 @@ func New(d core.Deps) (*Books, error) {
 		log = slog.Default()
 	}
 	return &Books{
-		d:         d,
-		log:       log.With("area", "books"),
-		root:      d.Cfg.Path("books"),
-		loginPath: d.Cfg.Path("digi4school.json"),
-		statePath: d.Cfg.Path("digi4school-state.json"),
-		retryWait: 2 * time.Second,
-		pollEvery: time.Second,
-		jobs:      map[int]*job{},
-		progress:  map[int]*[2]int{},
+		d:          d,
+		log:        log.With("area", "books"),
+		root:       d.Cfg.Path("books"),
+		loginPath:  d.Cfg.Path("digi4school.json"),
+		statePath:  d.Cfg.Path("digi4school-state.json"),
+		retryWait:  2 * time.Second,
+		pollEvery:  time.Second,
+		removeWait: 10 * time.Second,
+		jobs:       map[int]*job{},
+		progress:   map[int]*[2]int{},
 	}, nil
 }
 
@@ -194,18 +200,8 @@ func (b *Books) setBlocked(key string) error {
 	return writePrivate(b.statePath, core.PyJSON(o))
 }
 
-func writePrivate(path, body string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_ = f.Chmod(0o600)
-	_, err = f.WriteString(body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
-}
+// writePrivate replaces a 0600 file atomically (core.WritePrivate): a crash never leaves it empty.
+func writePrivate(path, text string) error { return core.WritePrivate(path, []byte(text)) }
 
 // Status is {configured, user, blocked}.
 type Status struct {
@@ -232,6 +228,19 @@ func (b *Books) httpClient() *http.Client {
 }
 
 // login logs the shared client in once. force: the session ran out, log in again.
+// loginUsable is the part of login that fails without asking digi4school: no login stored, or the
+// stored one was rejected before.
+func (b *Books) loginUsable() error {
+	c := b.loadLogin()
+	if c == nil {
+		return berr("not_connected", "digi4school is not connected")
+	}
+	if b.blockedKey() == hashLogin(*c) {
+		return berr("invalidlogin", "digi4school rejects the stored login")
+	}
+	return nil
+}
+
 func (b *Books) login(ctx context.Context, force bool) error {
 	c := b.loadLogin()
 	if c == nil {
@@ -573,9 +582,11 @@ func (b *Books) Remove(id int) error {
 		j.cancel()
 		select {
 		case <-j.done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(b.removeWait):
 		}
 	}
+	b.textMu.Lock()
+	defer b.textMu.Unlock()
 	_ = os.RemoveAll(b.bookDir(id))
 	db, err := b.index()
 	if err != nil {

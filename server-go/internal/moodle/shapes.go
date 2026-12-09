@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/galsever/school/server-go/internal/core"
 )
 
 // Shapes for the website and the MCP tools (field order = Python dict order).
@@ -235,9 +237,9 @@ func (m *Moodle) Home(ctx context.Context) (*Home, error) {
 		wg     sync.WaitGroup
 	)
 	wg.Add(3)
-	go func() { defer wg.Done(); cs, errs[0] = m.Courses(ctx, false) }()
-	go func() { defer wg.Done(); grades, errs[1] = m.courseGrades(ctx) }()
-	go func() { defer wg.Done(); due, errs[2] = m.Deadlines(ctx, 180, 30) }()
+	go func() { defer wg.Done(); defer core.CatchPanic(&errs[0]); cs, errs[0] = m.Courses(ctx, false) }()
+	go func() { defer wg.Done(); defer core.CatchPanic(&errs[1]); grades, errs[1] = m.courseGrades(ctx) }()
+	go func() { defer wg.Done(); defer core.CatchPanic(&errs[2]); due, errs[2] = m.Deadlines(ctx, 180, 30) }()
 	wg.Wait()
 	if err := firstErr(errs[:]); err != nil {
 		return nil, err
@@ -326,11 +328,13 @@ func (m *Moodle) Course(ctx context.Context, courseID int64) (*CoursePage, error
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
+		defer core.CatchPanic(&errs[0])
 		sections, errs[0] = m.Cached(ctx, "core_course_get_contents", map[string]any{"courseid": courseID})
 	}()
-	go func() { defer wg.Done(); cs, errs[1] = m.coursesRaw(ctx) }()
+	go func() { defer wg.Done(); defer core.CatchPanic(&errs[1]); cs, errs[1] = m.coursesRaw(ctx) }()
 	go func() {
 		defer wg.Done()
+		defer core.CatchPanic(&errs[2])
 		v, err := m.GradeItems(ctx, courseID)
 		items, errs[2] = orDefault(v, err, []GradeItem{})
 	}()
@@ -392,6 +396,7 @@ func (m *Moodle) Course(ctx context.Context, courseID int64) (*CoursePage, error
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer core.CatchPanic(&serrs[i])
 			v, err := m.Cached(ctx, "mod_assign_get_submission_status", map[string]any{"assignid": md.Instance})
 			v, err = orDefault(v, err, any(map[string]any{}))
 			states[i], serrs[i] = mp(v), err

@@ -135,6 +135,55 @@ func (a *Absences) httpReason(r *http.Request) (any, error) {
 	return ok, nil
 }
 
+// attachment is the Content-Disposition for a download called name. A pure ASCII name goes as is
+// (like Python); otherwise filename carries an ASCII fallback (umlauts spelled out) and filename*
+// the UTF-8 name (RFC 6266), which the web prefers.
+func attachment(name string) string {
+	ascii := true
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c >= 0x80 || c < 0x20 || c == '"' || c == '\\' {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return `attachment; filename="` + name + `"`
+	}
+	var fb strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '"' || r == '\\' || r < 0x20 || r == 0x7f:
+			fb.WriteByte('_')
+		case r < 0x80:
+			fb.WriteRune(r)
+		default:
+			if s, ok := spelled[r]; ok {
+				fb.WriteString(s)
+			} else {
+				fb.WriteByte('_')
+			}
+		}
+	}
+	return `attachment; filename="` + fb.String() + `"; filename*=UTF-8''` + extValue(name)
+}
+
+// extValue percent-encodes s for an RFC 5987 ext-value (only attr-chars stay).
+func extValue(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("!#$&+-.^_`|~", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+var spelled = map[rune]string{'ä': "ae", 'ö': "oe", 'ü': "ue", 'Ä': "Ae", 'Ö': "Oe", 'Ü': "Ue", 'ß': "ss",
+	'é': "e", 'è': "e", 'á': "a", 'à': "a", 'í': "i", 'ó': "o", 'ú': "u", 'ç': "c", 'ñ': "n", 'š': "s", 'č': "c", 'ž': "z", 'ć': "c", 'đ': "d"}
+
 func (a *Absences) pdf(w http.ResponseWriter, dates []string) error {
 	pdf, name, err := a.buildLetter(dates)
 	var le *letterError
@@ -145,7 +194,7 @@ func (a *Absences) pdf(w http.ResponseWriter, dates []string) error {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Content-Disposition", attachment(name))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", strconv.Itoa(len(pdf)))
 	_, err = w.Write(pdf)
@@ -429,7 +478,15 @@ func (a *Absences) toolSetReason(ctx context.Context, args core.Args) ([]core.Co
 	if err := missing("set_reason_tool", args, "date", "reason"); err != nil {
 		return nil, err
 	}
-	date := args.Str("date")
+	// strict: a null reason must not wipe the saved one, a number is no reason
+	date, err := args.MustStr("date")
+	if err != nil {
+		return nil, err
+	}
+	reasonArg, err := args.MustStr("reason")
+	if err != nil {
+		return nil, err
+	}
 	if err := checkISO(date); err != nil {
 		return nil, err
 	}
@@ -446,7 +503,7 @@ func (a *Absences) toolSetReason(ctx context.Context, args core.Args) ([]core.Co
 	if !found {
 		return nil, &core.Fail{Msg: "There is no absence on " + date + "."}
 	}
-	reason := core.Clip(strings.TrimSpace(args.Str("reason")), 2000)
+	reason := core.Clip(strings.TrimSpace(reasonArg), 2000)
 	if err := a.saveReason(date, reason); err != nil {
 		return nil, err
 	}
@@ -513,7 +570,14 @@ func (a *Absences) toolExcusePDF(ctx context.Context, args core.Args) ([]core.Co
 	if !isList || len(list) < 1 || len(list) > 60 {
 		return nil, &core.BadArgs{Msg: "dates: 1 to 60 days"}
 	}
-	dates := core.StrList(list)
+	dates := make([]string, len(list))
+	for i, x := range list {
+		d, ok := x.(string)
+		if !ok { // Python: str(None) etc. never is YYYY-MM-DD
+			return nil, &core.BadArgs{Msg: "dates are YYYY-MM-DD"}
+		}
+		dates[i] = d
+	}
 	if err := checkISO(dates...); err != nil {
 		return nil, err
 	}
