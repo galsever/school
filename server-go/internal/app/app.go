@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/agexs-dev/agexs/mcpkit"
@@ -56,6 +57,33 @@ type Server struct {
 	Teams   *teams.Area
 	Deps    core.Deps
 	Areas   []core.Area
+
+	inflight atomic.Int64 // requests running (track)
+}
+
+// track counts the requests in flight, so the databases are not closed under one that outlived the
+// graceful shutdown's timeout.
+func (s *Server) track(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.inflight.Add(1)
+		defer s.inflight.Add(-1)
+		h.ServeHTTP(w, r)
+	})
+}
+
+// CloseWhenIdle closes the areas once no request runs, waiting at most wait; with requests still running it
+// leaves them open (the process exits anyway) and reports false.
+func (s *Server) CloseWhenIdle(wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for s.inflight.Load() > 0 {
+		if time.Now().After(deadline) {
+			s.Deps.Log.Warn("requests still running after the shutdown: databases left open", "requests", s.inflight.Load())
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.Close()
+	return true
 }
 
 // Close closes the areas that hold resources (the absences and books databases).
@@ -83,8 +111,8 @@ func Main() error {
 	if err != nil {
 		return err
 	}
-	err = mcpkit.Serve(addr, s.Handler, slog.Default()) // returns after SIGTERM and a graceful shutdown
-	s.Close()
+	err = mcpkit.Serve(addr, s.Handler, slog.Default()) // returns after SIGTERM and a graceful shutdown (10 s)
+	s.CloseWhenIdle(10 * time.Second)                   // a request past the shutdown timeout keeps its database
 	return err
 }
 
@@ -160,7 +188,9 @@ func New(cfg *core.Config, opt Options) (*Server, error) {
 	mux.Handle("/.well-known/oauth-protected-resource", inner)
 	mux.Handle("/", spa(cfg.WebDir))
 
-	return &Server{Handler: canonical(cfg, mux), Mux: mux, Kit: kit, Tools: tools, Teams: t, Deps: d, Areas: areas}, nil
+	s := &Server{Mux: mux, Kit: kit, Tools: tools, Teams: t, Deps: d, Areas: areas}
+	s.Handler = s.track(canonical(cfg, mux))
+	return s, nil
 }
 
 // newKit is mcpkit on /api/mcp: Pocket ID tokens for this resource, plus the old MCP token (calbot) as legacy token.

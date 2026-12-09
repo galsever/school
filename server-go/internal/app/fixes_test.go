@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/galsever/school/server-go/internal/core"
 	"github.com/galsever/school/server-go/internal/teams"
@@ -50,6 +51,18 @@ func TestMCPTransportLikePython(t *testing.T) {
 	}
 	if w := mcpDo(s, tok, "POST", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, ""); w.Code != 202 {
 		t.Fatal(w.Code, w.Body.String())
+	}
+	// initialize advertises logging (the go-sdk default mcpkit keeps), so logging/setLevel must answer
+	if w := mcpDo(s, tok, "POST", initBody, ""); !strings.Contains(w.Body.String(), `"logging":{}`) {
+		t.Fatal(w.Body.String())
+	}
+	if w := mcpDo(s, tok, "POST", `{"jsonrpc":"2.0","id":8,"method":"logging/setLevel","params":{"level":"info"}}`, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"result":{}`) || strings.Contains(w.Body.String(), "error") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	// no Content-Type: read as JSON like Python
+	w := do(s.Handler, "POST", "/api/mcp", initBody, map[string]string{"Authorization": "Bearer " + tok})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"serverInfo"`) {
+		t.Fatal("no content type", w.Code, w.Body.String())
 	}
 }
 
@@ -277,8 +290,16 @@ func TestCloseClosesAreas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Close()
-	if !ca.closed {
+	// a request still running after the shutdown timeout: the areas stay open
+	release, started := make(chan struct{}), make(chan struct{})
+	s.Mux.HandleFunc("GET /api/slow-test", func(w http.ResponseWriter, r *http.Request) { close(started); <-release })
+	go do(s.Handler, "GET", "/api/slow-test", "", nil)
+	<-started
+	if s.CloseWhenIdle(50*time.Millisecond) || ca.closed {
+		t.Fatal("closed under a running request")
+	}
+	close(release)
+	if !s.CloseWhenIdle(5*time.Second) || !ca.closed {
 		t.Fatal("area not closed")
 	}
 }

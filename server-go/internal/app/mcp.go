@@ -51,7 +51,7 @@ func mcpEndpoint(kit *mcpkit.Kit, sdk http.Handler, tools map[string]int) http.H
 		trimmed := bytes.TrimSpace(body)
 		if len(trimmed) > 0 && trimmed[0] == '{' && json.Unmarshal(body, &m) == nil && len(m.ID) > 0 && string(m.ID) != "null" {
 			switch m.Method {
-			case "initialize", "ping", "tools/list":
+			case "initialize", "ping", "tools/list", "logging/setLevel": // the go-sdk advertises logging in initialize
 			case "tools/call":
 				if _, ok := tools[m.Params.Name]; !ok {
 					rpcError(w, http.StatusOK, m.ID, -32602, "Unknown tool")
@@ -69,6 +69,9 @@ func mcpEndpoint(kit *mcpkit.Kit, sdk http.Handler, tools map[string]int) http.H
 		r.Header.Set(originHeader, core.RequestOrigin(r))
 		if r.Method == http.MethodPost {
 			// Python answered JSON whatever the Accept header; the go-sdk wants both types listed
+			if r.Header.Get("Content-Type") == "" { // Python read the body as JSON whatever the type
+				r.Header.Set("Content-Type", "application/json")
+			}
 			acc := r.Header.Get("Accept")
 			if !strings.Contains(acc, "application/json") || !strings.Contains(acc, "text/event-stream") {
 				r.Header.Set("Accept", "application/json, text/event-stream")
