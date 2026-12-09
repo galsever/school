@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
 )
 
 // Kind tells MCP clients what a tool does (mcpkit Read, Write, Destructive).
@@ -101,18 +100,14 @@ func (a Args) Int(k string, def int) (int, error) {
 		}
 		return int(math.Trunc(f)), nil
 	case string:
-		i, err := strconv.Atoi(v)
-		if err != nil {
-			return 0, &BadArgs{fmt.Sprintf("invalid literal for int() with base 10: '%s'", v)}
-		}
-		return i, nil
+		return atoiPy(v)
 	case bool:
 		if v {
 			return 1, nil
 		}
 		return 0, nil
 	}
-	return 0, &BadArgs{fmt.Sprintf("int() argument must be a string or a number, not '%T'", a[k])}
+	return 0, &BadArgs{fmt.Sprintf("int() argument must be a string, a bytes-like object or a real number, not '%s'", pyType(a[k]))}
 }
 
 // List is a list argument (nil when missing or null).
