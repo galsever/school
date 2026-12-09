@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/agexs-dev/agexs v0.17.63-0.20261208170509-7ae23e4e3ec0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/go-pdf/fpdf v0.9.0 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
