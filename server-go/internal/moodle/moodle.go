@@ -184,19 +184,8 @@ func (m *Moodle) readState() map[string]any {
 	return m.state
 }
 
-// writePrivate writes a 0600 file like Python's touch(0o600), chmod, write_text.
-func writePrivate(path, text string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_ = f.Chmod(0o600)
-	_, err = f.WriteString(text)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
-}
+// writePrivate replaces a 0600 file atomically (core.WritePrivate): a crash never leaves it empty.
+func writePrivate(path, text string) error { return core.WritePrivate(path, []byte(text)) }
 
 func (m *Moodle) writeState(state core.O) error {
 	s := map[string]any{}
@@ -450,8 +439,12 @@ func (m *Moodle) Cached(ctx context.Context, fn string, params map[string]any) (
 		f = &flight{done: make(chan struct{})}
 		m.flying[key] = f
 		go func() {
-			// like asyncio.shield: a caller that goes away does not cancel the shared call
-			f.value, f.err = m.Call(context.WithoutCancel(ctx), fn, params)
+			// like asyncio.shield: a caller that goes away does not cancel the shared call; a panic becomes the
+			// error of every waiter instead of killing the server
+			func() {
+				defer core.CatchPanic(&f.err)
+				f.value, f.err = m.Call(context.WithoutCancel(ctx), fn, params)
+			}()
 			m.mu.Lock()
 			if f.err == nil {
 				m.cache[key] = cacheHit{time.Now(), f.value}

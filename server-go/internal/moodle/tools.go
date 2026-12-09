@@ -139,7 +139,7 @@ func (m *Moodle) courseContentsTool(ctx context.Context, a core.Args) ([]core.Co
 	if err := missing("course_contents_tool", a, "course_id"); err != nil {
 		return nil, err
 	}
-	id, err := a.Int("course_id", 0)
+	id, err := a.MustInt("course_id")
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +294,10 @@ func (m *Moodle) readFileTool(ctx context.Context, a core.Args) ([]core.Content,
 	if err := missing("read_file_tool", a, "url"); err != nil {
 		return nil, err
 	}
-	u := a.Str("url")
+	u, err := a.MustStr("url")
+	if err != nil {
+		return nil, err
+	}
 	name, mime, data, err := m.Download(ctx, u)
 	if err != nil {
 		return nil, err
@@ -345,9 +348,9 @@ func (m *Moodle) uploadLinkTool(ctx context.Context, a core.Args) ([]core.Conten
 	if err := missing("upload_link_tool", a, "name"); err != nil {
 		return nil, err
 	}
-	name := a.Str("name")
-	if a["name"] == nil {
-		name = "None"
+	name, err := a.MustStr("name")
+	if err != nil {
+		return nil, err
 	}
 	id, err := m.d.Uploads.New(name)
 	if err != nil {
@@ -355,6 +358,27 @@ func (m *Moodle) uploadLinkTool(ctx context.Context, a core.Args) ([]core.Conten
 	}
 	u := m.link(core.Origin(ctx), "/api/mcp/moodle-upload/"+id, "upload|"+id)
 	return text(core.PyJSON(core.O{{K: "upload_id", V: id}, {K: "url", V: u}, {K: "how", V: "curl -sS -T <local file> '" + u + "'"}, {K: "valid_minutes", V: linkSeconds / 60}})), nil
+}
+
+// optStrList is an optional list of strings: nil when missing; BadArgs when null, not a list or an item is not a
+// string (a string where a list belongs must never turn into "no files" for a write).
+func optStrList(a core.Args, k string) ([]string, error) {
+	if !a.Has(k) {
+		return nil, nil
+	}
+	return a.MustStrList(k)
+}
+
+// optBool is an optional boolean of a write: false when missing or null; BadArgs for anything but true/false
+// (Python's truthiness would finalize on "false").
+func optBool(a core.Args, k string) (bool, error) {
+	switch v := a[k].(type) {
+	case nil:
+		return false, nil
+	case bool:
+		return v, nil
+	}
+	return false, &core.BadArgs{Msg: fmt.Sprintf("%s must be true or false", k)}
 }
 
 func intOr0(a core.Args, k string) (int64, error) {
@@ -369,7 +393,7 @@ func (m *Moodle) choiceTool(ctx context.Context, a core.Args) ([]core.Content, e
 	if err := missing("choice_tool", a, "cmid"); err != nil {
 		return nil, err
 	}
-	cmid, err := a.Int("cmid", 0)
+	cmid, err := a.MustInt("cmid")
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +412,7 @@ func (m *Moodle) chooseTool(ctx context.Context, a core.Args) ([]core.Content, e
 	if err := missing("choose_tool", a, "cmid", "option_ids"); err != nil {
 		return nil, err
 	}
-	cmid, err := a.Int("cmid", 0)
+	cmid, err := a.MustInt("cmid")
 	if err != nil {
 		return nil, err
 	}
@@ -396,8 +420,12 @@ func (m *Moodle) chooseTool(ctx context.Context, a core.Args) ([]core.Content, e
 	if err != nil {
 		return nil, err
 	}
+	list, err := a.MustList("option_ids")
+	if err != nil {
+		return nil, err
+	}
 	var ids []int64
-	for _, x := range a.List("option_ids") {
+	for _, x := range list {
 		n, err := pyInt(x)
 		if err != nil {
 			return nil, err
@@ -418,7 +446,7 @@ func (m *Moodle) publicationTool(ctx context.Context, a core.Args) ([]core.Conte
 	if err := missing("publication_tool", a, "cmid"); err != nil {
 		return nil, err
 	}
-	cmid, err := a.Int("cmid", 0)
+	cmid, err := a.MustInt("cmid")
 	if err != nil {
 		return nil, err
 	}
@@ -433,18 +461,26 @@ func (m *Moodle) publicationChangeTool(ctx context.Context, a core.Args) ([]core
 	if err := missing("publication_change_tool", a, "cmid"); err != nil {
 		return nil, err
 	}
-	if !a.Bool("uploads") && !a.Bool("remove") {
+	uploads, err := optStrList(a, "uploads")
+	if err != nil {
+		return nil, err
+	}
+	remove, err := optStrList(a, "remove")
+	if err != nil {
+		return nil, err
+	}
+	if len(uploads) == 0 && len(remove) == 0 {
 		return nil, &core.BadArgs{Msg: "nothing to do: give uploads or remove"}
 	}
-	cmid, err := a.Int("cmid", 0)
+	cmid, err := a.MustInt("cmid")
 	if err != nil {
 		return nil, err
 	}
-	taken, src, err := m.take(core.StrList(a.List("uploads")))
+	taken, src, err := m.take(uploads)
 	if err != nil {
 		return nil, err
 	}
-	if err := m.ChangePublication(ctx, int64(cmid), src, setOf(core.StrList(a.List("remove")))); err != nil {
+	if err := m.ChangePublication(ctx, int64(cmid), src, setOf(remove)); err != nil {
 		return nil, err
 	}
 	m.d.Uploads.Drop(taken)
@@ -459,18 +495,32 @@ func (m *Moodle) submitAssignmentTool(ctx context.Context, a core.Args) ([]core.
 	if err := missing("submit_assignment_tool", a, "assignment_id"); err != nil {
 		return nil, err
 	}
+	// arguments first: a wrong type must fail before anything is looked up or saved
+	uploads, err := optStrList(a, "uploads")
+	if err != nil {
+		return nil, err
+	}
+	var onlineText *string
+	if a["online_text"] != nil { // null is Python's None: no text change
+		t, err := a.MustStr("online_text")
+		if err != nil {
+			return nil, err
+		}
+		onlineText = &t
+	}
 	as, err := m.find(ctx, a, false)
 	if err != nil {
 		return nil, err
 	}
-	uploads := core.StrList(a.List("uploads"))
-	var onlineText *string
-	if a["online_text"] != nil {
-		onlineText = ptr(a.Str("online_text"))
+	replace, err := optBool(a, "replace_files")
+	if err != nil {
+		return nil, err
 	}
-	replace := a.Bool("replace_files")
+	finalize, err := optBool(a, "finalize")
+	if err != nil {
+		return nil, err
+	}
 	change := len(uploads) > 0 || onlineText != nil || replace
-	finalize := a.Bool("finalize")
 	if !change && !finalize {
 		return nil, &core.BadArgs{Msg: "nothing to do: give uploads, online_text, replace_files or finalize"}
 	}

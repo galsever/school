@@ -349,7 +349,10 @@ func (b *Books) listTool(ctx context.Context, a core.Args) ([]core.Content, erro
 }
 
 func (b *Books) searchTool(ctx context.Context, a core.Args) ([]core.Content, error) {
-	query := a.Str("query")
+	query, err := a.MustStr("query")
+	if err != nil {
+		return nil, err
+	}
 	id, err := a.Int("book_id", 0)
 	if err != nil {
 		return nil, err
@@ -437,7 +440,7 @@ func level(title string) int {
 }
 
 func (b *Books) readTool(ctx context.Context, a core.Args) ([]core.Content, error) {
-	id, err := a.Int("book_id", 0)
+	id, err := a.MustInt("book_id")
 	if err != nil {
 		return nil, err
 	}

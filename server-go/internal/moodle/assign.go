@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/galsever/school/server-go/internal/core"
 )
 
 // ---- choices -------------------------------------------------------------------------
@@ -71,10 +73,12 @@ func (m *Moodle) Choice(ctx context.Context, cmid, courseID int64) (*Choice, err
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
+		defer core.CatchPanic(&e1)
 		opts, e1 = m.Cached(ctx, "mod_choice_get_choice_options", map[string]any{"choiceid": c["id"]})
 	}()
 	go func() {
 		defer wg.Done()
+		defer core.CatchPanic(&e2)
 		v, err := m.Cached(ctx, "mod_choice_get_choice_results", map[string]any{"choiceid": c["id"]})
 		results, e2 = orDefault(v, err, any(map[string]any{}))
 	}()

@@ -478,7 +478,15 @@ func (a *Absences) toolSetReason(ctx context.Context, args core.Args) ([]core.Co
 	if err := missing("set_reason_tool", args, "date", "reason"); err != nil {
 		return nil, err
 	}
-	date := args.Str("date")
+	// strict: a null reason must not wipe the saved one, a number is no reason
+	date, err := args.MustStr("date")
+	if err != nil {
+		return nil, err
+	}
+	reasonArg, err := args.MustStr("reason")
+	if err != nil {
+		return nil, err
+	}
 	if err := checkISO(date); err != nil {
 		return nil, err
 	}
@@ -495,7 +503,7 @@ func (a *Absences) toolSetReason(ctx context.Context, args core.Args) ([]core.Co
 	if !found {
 		return nil, &core.Fail{Msg: "There is no absence on " + date + "."}
 	}
-	reason := core.Clip(strings.TrimSpace(args.Str("reason")), 2000)
+	reason := core.Clip(strings.TrimSpace(reasonArg), 2000)
 	if err := a.saveReason(date, reason); err != nil {
 		return nil, err
 	}
@@ -562,7 +570,14 @@ func (a *Absences) toolExcusePDF(ctx context.Context, args core.Args) ([]core.Co
 	if !isList || len(list) < 1 || len(list) > 60 {
 		return nil, &core.BadArgs{Msg: "dates: 1 to 60 days"}
 	}
-	dates := core.StrList(list)
+	dates := make([]string, len(list))
+	for i, x := range list {
+		d, ok := x.(string)
+		if !ok { // Python: str(None) etc. never is YYYY-MM-DD
+			return nil, &core.BadArgs{Msg: "dates are YYYY-MM-DD"}
+		}
+		dates[i] = d
+	}
 	if err := checkISO(dates...); err != nil {
 		return nil, err
 	}

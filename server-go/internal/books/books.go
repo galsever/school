@@ -200,18 +200,8 @@ func (b *Books) setBlocked(key string) error {
 	return writePrivate(b.statePath, core.PyJSON(o))
 }
 
-func writePrivate(path, body string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_ = f.Chmod(0o600)
-	_, err = f.WriteString(body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
-}
+// writePrivate replaces a 0600 file atomically (core.WritePrivate): a crash never leaves it empty.
+func writePrivate(path, text string) error { return core.WritePrivate(path, []byte(text)) }
 
 // Status is {configured, user, blocked}.
 type Status struct {

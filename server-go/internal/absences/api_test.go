@@ -159,6 +159,21 @@ func TestSetReasonNewOpenDaysAndExcusePDF(t *testing.T) {
 	if err != nil || got != `{"date": "2026-09-29", "reason": "Bus kam nicht"}` {
 		t.Fatal(got, err)
 	}
+	// M3: null or a number never changes the saved reason
+	for _, bad := range []core.Args{{"date": "2026-09-29", "reason": nil}, {"date": "2026-09-29", "reason": json.Number("42")}, {"date": nil, "reason": "x"}} {
+		if got, _ := call(t, a, "set_reason", bad); !strings.HasPrefix(got, "Bad arguments: ") || !strings.Contains(got, "must be a string") {
+			t.Fatal(bad, got)
+		}
+	}
+	if got, _ := call(t, a, "absence_days", nil); !strings.Contains(got, `"reason": "Bus kam nicht"`) {
+		t.Fatal("reason changed", got)
+	}
+	// M6: dates with null or a number
+	for _, bad := range [][]any{{nil}, {"2026-09-29", json.Number("2026")}} {
+		if got, _ := call(t, a, "excuse_pdf", core.Args{"dates": bad}); got != "Bad arguments: dates are YYYY-MM-DD" {
+			t.Fatal(bad, got)
+		}
+	}
 	got, err = call(t, a, "excuse_pdf", core.Args{"dates": []any{"2026-09-29", "2026-01-01"}})
 	if err != nil {
 		t.Fatal(got)
@@ -210,6 +225,9 @@ func do(t *testing.T, mux *http.ServeMux, method, path, body string) *httptest.R
 		r = strings.NewReader(body)
 	}
 	req := httptest.NewRequest(method, path, r)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	return w

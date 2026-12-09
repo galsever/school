@@ -71,9 +71,13 @@ type fakeD4S struct {
 	viewerSessions int
 	dropViewerOnce bool
 	hits           []string
+	panicOn        string // a request whose path ends like this panics in the client (D2 tests)
 }
 
 func (f *fakeD4S) RoundTrip(r *http.Request) (*http.Response, error) {
+	if f.panicOn != "" && strings.HasSuffix(r.URL.Path, f.panicOn) {
+		panic("boom in " + f.panicOn)
+	}
 	rec := httptest.NewRecorder()
 	f.serve(rec, r)
 	res := rec.Result()
@@ -472,6 +476,13 @@ func TestMCPTools(t *testing.T) {
 	if _, err := callTool(t, b, "books_list", core.Args{"book_id": 1}); err == nil || err.Error() != "No book 1 on the shelf (books_list shows the ids)" {
 		t.Fatal(err)
 	}
+	// required arguments are strict: null is no book 0 and no empty query
+	if _, err := callTool(t, b, "books_read", core.Args{"book_id": nil, "pages": "1"}); core.ToolText(err) != "Bad arguments: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'" {
+		t.Fatal(core.ToolText(err))
+	}
+	if _, err := callTool(t, b, "books_search", core.Args{"query": nil}); core.ToolText(err) != "Bad arguments: query must be a string, not 'NoneType'" {
+		t.Fatal(core.ToolText(err))
+	}
 	if _, err := callTool(t, b, "books_search", core.Args{"query": " "}); err == nil || err.Error() != "Give a query" {
 		t.Fatal(err)
 	}
@@ -493,7 +504,11 @@ func TestRoutes(t *testing.T) {
 	b.Routes(mux)
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		mux.ServeHTTP(rec, req)
 		return rec
 	}
 	if r := call("GET", "/api/books/14478", ""); r.Code != 404 || !strings.Contains(r.Body.String(), `"not_found"`) {
@@ -753,5 +768,56 @@ func TestLateStoreTextAfterRemove(t *testing.T) {
 	}
 	if len(b.Search("spätzünder", 0, 10)) != 0 {
 		t.Fatal("late text written for a removed book")
+	}
+}
+
+// D3: digi4school.json and the state file are replaced (temp file + rename), never rewritten in place.
+func TestSecretFilesReplaced(t *testing.T) {
+	b, _ := newBooks(t)
+	if err := b.setBlocked("k1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{b.loginPath, b.statePath} {
+		if err := os.Link(p, p+".old"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.SetLogin(context.Background(), "other@x.at", "right"); err != nil { // writes the login and clears the block
+		t.Fatal(err)
+	}
+	for _, p := range []string{b.loginPath, b.statePath} {
+		old, _ := os.ReadFile(p + ".old")
+		now, _ := os.ReadFile(p)
+		if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+			t.Fatal(p, fi.Mode())
+		}
+		if p == b.statePath && (string(old) != `{"blocked": "k1"}` || string(now) != `{}`) {
+			t.Fatal("state rewritten in place", string(old), string(now))
+		}
+		if p == b.loginPath && (!strings.Contains(string(old), "me@x.at") || !strings.Contains(string(now), "other@x.at")) {
+			t.Fatal("login", string(old), string(now))
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(b.loginPath), ".*.tmp*")); len(left) != 0 {
+		t.Fatal(left)
+	}
+}
+
+// D2: a panic in the download (here in the transport, in a page fetch and in the first hop) is a failed download
+// with an error meta.json like Python's except Exception, and the server lives on.
+func TestDownloadPanicIsAnError(t *testing.T) {
+	for _, at := range []string{"/2.svg", "/ebook/25abc"} {
+		b, f := newBooks(t)
+		f.panicOn = at
+		download(t, b, 14478)
+		m := b.Meta(14478)
+		if m == nil || m.State != "error" || m.Error == nil || !strings.Contains(*m.Error, "boom in "+at) {
+			t.Fatalf("%s: %+v", at, m)
+		}
+		f.panicOn = ""
+		download(t, b, 14478) // a new try works
+		if m := b.Meta(14478); m.State != "ready" {
+			t.Fatalf("%s: %+v", at, m)
+		}
 	}
 }

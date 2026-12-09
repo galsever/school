@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -364,5 +366,49 @@ func TestHomeworkSubjectTeacherAndCompleted(t *testing.T) {
 	all := homeworkOut(v.(map[string]any), true)
 	if t0, _ := all[0].(core.O).Get("text"); len(all) != 2 || t0 != "Read" {
 		t.Fatal(all)
+	}
+}
+
+// D3: untis.json is replaced (temp file + rename), never rewritten in place: a hard link to the old file keeps
+// the old login, the new file is 0600 and no temp file stays.
+func TestSaveLoginReplacesTheFile(t *testing.T) {
+	a := newArea(t, vienna12("2026-10-06"))
+	p := a.d.Cfg.Path("untis.json")
+	_ = a.saveLogin(&Login{"s", "spengergasse", "u", "one", ""})
+	if err := os.Link(p, p+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveLogin(&Login{"s", "spengergasse", "u", "two", ""}); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.ReadFile(p + ".old")
+	if !strings.Contains(string(old), `"one"`) || a.loadLogin().Password != "two" {
+		t.Fatal("rewritten in place", string(old))
+	}
+	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+		t.Fatal(fi.Mode())
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(p), ".untis.json.tmp*")); len(left) != 0 {
+		t.Fatal(left)
+	}
+}
+
+// D2: a panic in the background sync is an error for the waiters, not a dead server, and the next sync can run.
+func TestSyncPanicIsAnError(t *testing.T) {
+	a := newArea(t, vienna12("2026-10-06"))
+	f := withFake(t, a)
+	_ = a.saveLogin(&Login{"spengergasse.webuntis.com", "spengergasse", "u", "p", ""})
+	a.untis.base = func(string) string { panic("boom") }
+	if _, err := a.sync(t.Context(), true); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatal(err)
+	}
+	a.untis.base = func(string) string { return f.srv.URL + "/WebUntis" }
+	a.now = func() time.Time { return vienna12("2026-10-06").Add(time.Hour) }
+	if st, err := a.sync(t.Context(), true); err != nil || st.LastSync == nil {
+		t.Fatal(st, err)
+	}
+	// the lock shared with the timetable tools was released
+	if _, err := call(t, a, "timetable", core.Args{"from": "2026-10-06", "to": "2026-10-06"}); err != nil {
+		t.Fatal(err)
 	}
 }

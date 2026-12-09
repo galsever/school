@@ -574,11 +574,11 @@ func (b *Books) Ensure(book Remote, force bool) {
 		close(j.done)
 		return
 	}
-	go func() {
+	core.Go("books download", b.log, func() {
 		defer close(j.done)
 		defer cancel()
 		b.download(ctx, book, m, old)
-	}()
+	})
 }
 
 func (b *Books) startDownload(book Remote) (*Meta, *Meta, error) {
@@ -664,7 +664,12 @@ func (b *Books) download(ctx context.Context, book Remote, m *Meta, old *Meta) {
 		delete(b.progress, id)
 		b.mu.Unlock()
 	}()
-	err := b.downloadSteps(ctx, book, m, old)
+	var err error
+	func() {
+		// a panic is a failed download with an error meta.json (Python: except Exception), not a dead server
+		defer core.CatchPanic(&err)
+		err = b.downloadSteps(ctx, book, m, old)
+	}()
 	if err == nil {
 		return
 	}
@@ -829,7 +834,12 @@ func (b *Books) downloadSteps(ctx context.Context, book Remote, m *Meta, old *Me
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				if err := fetchPage(n, keepRaw); err != nil {
+				var err error
+				func() {
+					defer core.CatchPanic(&err)
+					err = fetchPage(n, keepRaw)
+				}()
+				if err != nil {
 					once.Do(func() { first = err })
 				}
 			}()

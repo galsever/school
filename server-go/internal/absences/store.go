@@ -250,19 +250,10 @@ func (a *Absences) loadLogin() *Login {
 	return c
 }
 
+// saveLogin replaces untis.json atomically (0600 temp + rename): a crash never leaves an empty file.
 func (a *Absences) saveLogin(c *Login) error {
-	p := a.d.Cfg.Path("untis.json")
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_ = f.Chmod(0o600)
-	_, err = f.WriteString(pyDumps(core.O{{K: "server", V: c.Server}, {K: "school", V: c.School}, {K: "user", V: c.User},
-		{K: "password", V: c.Password}, {K: "place", V: c.Place}}))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	return core.WritePrivate(a.d.Cfg.Path("untis.json"), []byte(pyDumps(core.O{{K: "server", V: c.Server}, {K: "school", V: c.School},
+		{K: "user", V: c.User}, {K: "password", V: c.Password}, {K: "place", V: c.Place}})))
 }
 
 // loginHash changes whenever the stored login changes, which lifts a login block.
@@ -474,14 +465,19 @@ func (a *Absences) sync(ctx context.Context, force bool) (SyncStatus, error) {
 		}
 		r = &syncRun{done: make(chan struct{})}
 		a.running = r
-		go func() {
-			res, err := a.pull()
+		core.Go("absences sync", a.d.Log, func() {
+			var res SyncStatus
+			var err error
+			func() {
+				defer core.CatchPanic(&err) // waiters get an error, the next sync can run
+				res, err = a.pull()
+			}()
 			a.syncMu.Lock()
 			r.res, r.err = res, err
 			a.running = nil
 			a.syncMu.Unlock()
 			close(r.done)
-		}()
+		})
 	}
 	a.syncMu.Unlock()
 	select {
