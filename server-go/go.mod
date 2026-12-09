@@ -5,7 +5,6 @@ go 1.27.4
 require (
 	github.com/agexs-dev/agexs v0.17.63-0.20261208170509-7ae23e4e3ec0
 	github.com/go-pdf/fpdf v0.9.0
-	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	golang.org/x/net v0.64.0
 	modernc.org/sqlite v1.64.0
