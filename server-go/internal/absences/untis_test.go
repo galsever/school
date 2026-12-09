@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +19,9 @@ import (
 type fakeUntis struct {
 	srv    *httptest.Server
 	logins atomic.Int32
+	mu     sync.Mutex
 	calls  []string
+	slow   time.Duration // authenticate takes this long
 }
 
 func newFake(t *testing.T) *fakeUntis {
@@ -37,7 +40,9 @@ func newFake(t *testing.T) *fakeUntis {
 			Params map[string]any
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.mu.Lock()
 		f.calls = append(f.calls, req.Method)
+		f.mu.Unlock()
 		res := func(v any) { writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": v}) }
 		if req.Method != "authenticate" && !strings.Contains(r.Header.Get("Cookie"), "JSESSIONID=s1") {
 			writeJSON(w, map[string]any{"error": map[string]any{"code": -8520, "message": "not authenticated"}})
@@ -46,6 +51,7 @@ func newFake(t *testing.T) *fakeUntis {
 		switch req.Method {
 		case "authenticate":
 			f.logins.Add(1)
+			time.Sleep(f.slow)
 			if req.Params["password"] != "p" {
 				writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -8504, "message": "bad credentials"}})
 				return
@@ -231,6 +237,31 @@ func TestSyncBlocksARejectedStoredLogin(t *testing.T) {
 	// timetable tools respect the block too
 	if got, _ := call(t, a, "timetable", nil); !strings.HasPrefix(got, "login_blocked") || f.logins.Load() != 1 {
 		t.Fatal(got)
+	}
+}
+
+// D8: the absence sync and the timetable tools share one WebUntis login lock, so a wrong stored password is
+// tried once even when both run at the same time.
+func TestSyncAndTimetableTryAWrongPasswordOnce(t *testing.T) {
+	a := newArea(t, vienna12("2026-11-10"))
+	f := withFake(t, a)
+	f.slow = 50 * time.Millisecond
+	_ = a.saveLogin(&Login{"spengergasse.webuntis.com", "spengergasse", "u", "bad", ""})
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if i%2 == 0 {
+				_, _ = a.sync(t.Context(), true)
+			} else {
+				_, _ = call(t, a, "timetable", core.Args{"from": "2026-11-10", "to": "2026-11-10"})
+			}
+		}()
+	}
+	wg.Wait()
+	if f.logins.Load() != 1 {
+		t.Fatal("logins", f.logins.Load())
 	}
 }
 

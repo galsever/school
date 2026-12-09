@@ -427,8 +427,15 @@ func (a *Absences) pull() (SyncStatus, error) {
 	if err := a.setMeta("last_attempt", ptr(utcISO(a.now()))); err != nil {
 		return SyncStatus{}, err
 	}
+	// the timetable tools log in with the same login: one at a time, and the block is checked inside the
+	// lock, so a wrong stored password is tried once
+	a.tt.lock.Lock()
+	defer a.tt.lock.Unlock()
 	login := a.loadLogin()
 	if login == nil {
+		return a.syncStatus(), nil
+	}
+	if b := a.getMeta("auth_blocked"); b != nil && *b == loginHash(login) {
 		return a.syncStatus(), nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)

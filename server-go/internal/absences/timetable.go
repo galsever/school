@@ -28,7 +28,7 @@ type ttHit struct {
 }
 
 type ttState struct {
-	lock    sync.Mutex // one WebUntis session at a time
+	lock    sync.Mutex // one WebUntis session at a time: timetable tools and the absence sync (pull)
 	cacheMu sync.Mutex
 	cache   map[string]ttHit
 }

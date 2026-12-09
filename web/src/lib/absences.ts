@@ -83,9 +83,22 @@ export const absencesApi = {
       const body = (await res.json().catch(() => ({}))) as { error?: string; detail?: string }
       throw new ApiError(res.status, body.error ?? 'http_' + res.status, body.detail)
     }
-    const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'Entschuldigung.pdf'
+    const name = fileName(res.headers.get('Content-Disposition') ?? '') ?? 'Entschuldigung.pdf'
     return { blob: await res.blob(), name }
   },
+}
+
+/** The download name from a Content-Disposition: filename* (UTF-8, RFC 6266) first, then filename. */
+function fileName(header: string): string | undefined {
+  const ext = /filename\*=UTF-8''([^;\s]+)/i.exec(header)?.[1]
+  if (ext) {
+    try {
+      return decodeURIComponent(ext)
+    } catch {
+      // fall back to the plain filename
+    }
+  }
+  return /filename="([^"]+)"/.exec(header)?.[1]
 }
 
 export const absencesQ = {

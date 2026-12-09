@@ -489,6 +489,10 @@ func (b *Books) readTool(ctx context.Context, a core.Args) ([]core.Content, erro
 			return nil, berr("not_found", "No chapter %s in the table of contents (books_list with book_id shows it)", pyRepr(chapter))
 		}
 		first = toc[hit].Page
+		if first > len(labels) { // a contents entry past the last page: nothing to read (was "72-")
+			return nil, berr("not_found", "Chapter %s starts after the last page (pages run %s … %s)", pyRepr(toc[hit].Title), label(labels, 1), label(labels, 0))
+		}
+		first = max(first, 1)
 		lvl := level(toc[hit].Title)
 		next := len(labels) + 1
 		for _, t := range toc[hit+1:] {

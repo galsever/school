@@ -215,6 +215,19 @@ func do(t *testing.T, mux *http.ServeMux, method, path, body string) *httptest.R
 	return w
 }
 
+func TestAttachmentName(t *testing.T) {
+	for in, want := range map[string]string{
+		"Entschuldigung_Test_Person_2026-10-06.pdf": `attachment; filename="Entschuldigung_Test_Person_2026-10-06.pdf"`,
+		"Entschuldigung_Jörg_Müller-Weiß_2026-10-06.pdf": `attachment; filename="Entschuldigung_Joerg_Mueller-Weiss_2026-10-06.pdf"; ` +
+			`filename*=UTF-8''Entschuldigung_J%C3%B6rg_M%C3%BCller-Wei%C3%9F_2026-10-06.pdf`,
+		`a"b;c Ł.pdf`: `attachment; filename="a_b;c _.pdf"; filename*=UTF-8''a%22b%3Bc%20%C5%81.pdf`,
+	} {
+		if got := attachment(in); got != want {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	a := seeded(t, vienna12("2026-10-06"))
 	mux := http.NewServeMux()

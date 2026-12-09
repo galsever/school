@@ -425,6 +425,15 @@ func TestMCPTools(t *testing.T) {
 	if out["pages"] != "1-1" {
 		t.Fatalf("chapter %v", out)
 	}
+	// a contents entry past the last page answers an error, not "72-"
+	m := b.Meta(14478)
+	m.Toc = append(m.Toc, TocItem{"Anhang", 72})
+	if err := b.writeMeta(m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callTool(t, b, "books_read", core.Args{"book_id": 14478, "chapter": "Anhang"}); core.ToolText(err) != "Chapter 'Anhang' starts after the last page (pages run U1 … 2)" {
+		t.Fatal(err)
+	}
 	var hits map[string]any
 	mustTool(t, b, "books_search", core.Args{"query": "Kosten"}, &hits)
 	list := hits["hits"].([]any)
@@ -681,5 +690,68 @@ func TestPythonOutputHelpers(t *testing.T) {
 	}
 	if pyRound(2.5) != 2 || pyRound(3.5) != 4 || round1(0.25) != 0.2 || round1(2.675) != 2.7 || round1(0.35) != 0.3 {
 		t.Fatal("rounding", round1(0.25), round1(2.675), round1(0.35))
+	}
+}
+
+// W7: a download that cannot start answers "error" at once on open (Python's task fails before the answer).
+func TestOpenFailsAtOnceWhenLoginUnusable(t *testing.T) {
+	for _, how := range []string{"blocked", "gone"} {
+		b, f := newBooks(t)
+		mux := http.NewServeMux()
+		b.Routes(mux)
+		if _, err := b.Shelf(context.Background(), false); err != nil { // shelf cached
+			t.Fatal(err)
+		}
+		want := "digi4school rejects the stored login"
+		if how == "blocked" {
+			if err := b.setBlocked(hashLogin(*b.loadLogin())); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if err := os.Remove(b.loginPath); err != nil {
+				t.Fatal(err)
+			}
+			want = "digi4school is not connected"
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/books/14478/open", nil))
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"error"`) || !strings.Contains(rec.Body.String(), `"error":"`+want+`"`) {
+			t.Fatal(how, rec.Code, rec.Body.String())
+		}
+		if f.logins != 1 {
+			t.Fatal(how, "logins", f.logins)
+		}
+		// open again starts a new try (the job is finished), still without a login
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/books/14478/open", nil))
+		if !strings.Contains(rec.Body.String(), `"state":"error"`) || f.logins != 1 {
+			t.Fatal(how, rec.Body.String())
+		}
+	}
+}
+
+// D7: a download that outlives Remove (its ctx cancelled) writes no text for the deleted book.
+func TestLateStoreTextAfterRemove(t *testing.T) {
+	b, _ := newBooks(t)
+	pages := []TextPage{{N: 1, Label: "1", Runs: []Run{{10, 10, 50, 10, "Spätzünder"}}}}
+	if err := b.StoreText(context.Background(), 77, pages); err != nil || len(b.Search("spätzünder", 0, 10)) != 1 {
+		t.Fatal("not stored", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b.mu.Lock()
+	b.jobs[77] = &job{done: make(chan struct{}), cancel: cancel}
+	b.mu.Unlock()
+	b.removeWait = 10 * time.Millisecond
+	if err := b.Remove(77); err != nil { // cancels the job, the job does not stop in time, the book is deleted
+		t.Fatal(err)
+	}
+	if len(b.Search("spätzünder", 0, 10)) != 0 {
+		t.Fatal("text left")
+	}
+	if err := b.StoreText(ctx, 77, pages); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(b.Search("spätzünder", 0, 10)) != 0 {
+		t.Fatal("late text written for a removed book")
 	}
 }

@@ -90,8 +90,9 @@ type Moodle struct {
 	cache   map[string]cacheHit
 	flying  map[string]*flight
 
-	webMu sync.Mutex
-	webc  *http.Client // website session (cookies in memory only)
+	webMu      sync.Mutex
+	webc       *http.Client  // website session (cookies in memory only)
+	webTimeout time.Duration // website: longest wait for an answer or the next body bytes (Python: 60 s)
 }
 
 type cacheHit struct {
@@ -118,6 +119,8 @@ func New(d core.Deps) (*Moodle, error) {
 		stateP: d.Cfg.Path("moodle-token.json"),
 		cache:  map[string]cacheHit{},
 		flying: map[string]*flight{},
+
+		webTimeout: 60 * time.Second,
 	}
 	m.SetTransport(http.DefaultTransport)
 	return m, nil

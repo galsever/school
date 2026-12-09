@@ -110,6 +110,10 @@ func (f *fakeMoodle) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, ans)
 	case p == "/webservice/upload.php":
+		// PHP needs a Content-Length for $_FILES; Python sends one, so must we (no chunked body).
+		if r.ContentLength <= 0 || len(r.TransferEncoding) > 0 {
+			f.t.Errorf("upload without Content-Length (%d, %v)", r.ContentLength, r.TransferEncoding)
+		}
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			f.t.Errorf("upload: %v", err)
 		}
@@ -1109,4 +1113,35 @@ func TestHomeAndToolShapes(t *testing.T) {
 func TestRelative(t *testing.T) {
 	eq(t, []string{relative(30), relative(-120), relative(3*3600 + 61), relative(-(3*86400 + 5*3600))}, []string{"now", "2m ago", "in 3h 1m", "3d 5h ago"})
 	eq(t, date(ptr("2027-01-15T08:00:00Z")), "2027-01-15 09:00")
+}
+
+// D5: the website session gives up when Moodle stalls (Python: httpx timeout=60), but a slow stream that keeps
+// sending is not cut.
+func TestWebSessionTimeout(t *testing.T) {
+	e := setup(t)
+	e.m.webTimeout = 100 * time.Millisecond
+	e.f.pages["/stall"] = func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(2 * time.Second):
+		case <-r.Context().Done():
+		}
+	}
+	e.f.pages["/trickle"] = func(w http.ResponseWriter, r *http.Request) {
+		for i := 0; i < 5; i++ {
+			_, _ = w.Write([]byte("ab"))
+			w.(http.Flusher).Flush()
+			time.Sleep(40 * time.Millisecond)
+		}
+	}
+	start := time.Now()
+	if _, err := e.m.web(ctx, "/stall", nil); code(err) != "network" || time.Since(start) > time.Second {
+		t.Fatal(err, time.Since(start))
+	}
+	r, err := e.m.web(ctx, "/trickle", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.text(); got != "ababababab" {
+		t.Fatal(got)
+	}
 }
