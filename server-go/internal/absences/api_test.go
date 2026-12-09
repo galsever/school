@@ -236,7 +236,7 @@ func TestRoutes(t *testing.T) {
 	if w := do(t, mux, "POST", "/api/absences/letter", `{"dates":["2026-09-28"]}`); w.Code != 400 || !strings.Contains(w.Body.String(), `"error":"letter"`) {
 		t.Fatal(w.Body.String())
 	}
-	if w := do(t, mux, "PUT", "/api/absences/2026-09-28/reason", `{"reason":"Arzttermin"}`); w.Code != 200 || w.Body.String() != "{\"ok\":true}\n" {
+	if w := do(t, mux, "PUT", "/api/absences/2026-09-28/reason", `{"reason":"Arzttermin"}`); w.Code != 200 || w.Body.String() != `{"ok":true}` {
 		t.Fatal(w.Body.String())
 	}
 	w = do(t, mux, "POST", "/api/absences/letter", `{"dates":["2026-09-28"]}`)
@@ -271,7 +271,7 @@ func TestRoutes(t *testing.T) {
 	}
 
 	// login without a stored one
-	if w := do(t, mux, "GET", "/api/absences/login", ""); w.Body.String() != `{"configured":false,"server":"","school":"","user":"","place":""}`+"\n" {
+	if w := do(t, mux, "GET", "/api/absences/login", ""); w.Body.String() != `{"configured":false,"server":"","school":"","user":"","place":""}` {
 		t.Fatal(w.Body.String())
 	}
 	if w := do(t, mux, "POST", "/api/absences/login", `{"server":"x.webuntis.com"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "untis_login") {
@@ -293,7 +293,7 @@ func TestEmptyAttendanceAndDays(t *testing.T) {
 	a := newArea(t, vienna12("2026-10-06"))
 	mux := http.NewServeMux()
 	a.Routes(mux)
-	if w := do(t, mux, "GET", "/api/absences/attendance", ""); w.Body.String() != `{"range":null,"semesters":[],"total":null,"subjects":[],"groups":[],"allSubjects":[]}`+"\n" {
+	if w := do(t, mux, "GET", "/api/absences/attendance", ""); w.Body.String() != `{"range":null,"semesters":[],"total":null,"subjects":[],"groups":[],"allSubjects":[]}` {
 		t.Fatal(w.Body.String())
 	}
 	if w := do(t, mux, "GET", "/api/absences", ""); !strings.Contains(w.Body.String(), `"name":"","klasse":"","days":[]`) {

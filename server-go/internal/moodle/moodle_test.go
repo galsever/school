@@ -923,7 +923,7 @@ func TestUploadsAndSignedLinks(t *testing.T) {
 	u, _ := url.Parse(link.URL)
 	rec := httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, httptest.NewRequest("PUT", u.RequestURI(), strings.NewReader("DATA")))
-	eq(t, rec.Body.String(), fmt.Sprintf(`{"upload_id":"%s","size":4}`+"\n", link.UploadID))
+	eq(t, rec.Body.String(), fmt.Sprintf(`{"upload_id":"%s","size":4}`, link.UploadID))
 	taken, src, err := e.m.take([]string{link.UploadID})
 	if err != nil || src[0].Name != ".._evil_na me.txt" || len(taken) != 1 {
 		t.Fatal(err)
@@ -946,7 +946,7 @@ func TestUploadsAndSignedLinks(t *testing.T) {
 	// the website upload route
 	rec = httptest.NewRecorder()
 	e.mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/moodle/uploads?name=a.txt", strings.NewReader("abc")))
-	if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), `{"id":"`) || !strings.HasSuffix(rec.Body.String(), `","size":3}`+"\n") {
+	if rec.Code != 200 || !strings.HasPrefix(rec.Body.String(), `{"id":"`) || !strings.HasSuffix(rec.Body.String(), `","size":3}`) {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
 	for path, want := range map[string]string{

@@ -68,13 +68,13 @@ func rpc(t *testing.T, s *Server, token string, body string) map[string]any {
 func TestHealthAuthAndPages(t *testing.T) {
 	s, _ := newApp(t, "none")
 	h := s.Handler
-	if w := do(h, "GET", "/healthz", "", nil); w.Body.String() != "{\"ok\":true}\n" {
+	if w := do(h, "GET", "/healthz", "", nil); w.Body.String() != `{"ok":true}` {
 		t.Fatal(w.Body.String())
 	}
 	if w := do(h, "GET", "/api/auth/me", "", nil); !strings.Contains(w.Body.String(), `"authenticated":true`) {
 		t.Fatal(w.Body.String())
 	}
-	if w := do(h, "GET", "/api/ms/status", "", nil); w.Body.String() != "{\"connected\":false,\"device\":null}\n" {
+	if w := do(h, "GET", "/api/ms/status", "", nil); w.Body.String() != `{"connected":false,"device":null}` {
 		t.Fatal(w.Body.String())
 	}
 	if w := do(h, "GET", "/api/nothing", "", nil); w.Code != 404 || !strings.Contains(w.Body.String(), "not_found") {

@@ -296,7 +296,7 @@ func spa(dir string) http.Handler {
 			return
 		}
 		if strings.HasPrefix(p, "api/") {
-			core.WriteJSON(w, 404, map[string]string{"error": "not_found", "detail": "Not found"})
+			core.WriteJSON(w, 404, core.O{{K: "error", V: "not_found"}, {K: "detail", V: "Not found"}})
 			return
 		}
 		root, _ := filepath.Abs(dir)
@@ -313,7 +313,7 @@ func spa(dir string) http.Handler {
 		}
 		index := filepath.Join(root, "index.html")
 		if _, err := os.Stat(index); err != nil {
-			core.WriteJSON(w, 503, map[string]string{"error": "no_frontend", "detail": "Website not built"})
+			core.WriteJSON(w, 503, core.O{{K: "error", V: "no_frontend"}, {K: "detail", V: "Website not built"}})
 			return
 		}
 		serveFile(w, r, index, "no-cache")

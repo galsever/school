@@ -62,7 +62,8 @@ func (o O) MarshalJSON() ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// Lean drops empty values (None, "", [], False, also 0 is kept) like the Python _lean/_drop_empty helpers.
+// Lean drops empty values like the Python _lean/_drop_empty helpers: `v not in (None, "", [], False)`,
+// so also 0 and 0.0 (0 == False in Python). An empty object stays.
 func Lean(o O) O {
 	out := O{}
 	for _, kv := range o {
@@ -75,23 +76,35 @@ func Lean(o O) O {
 }
 
 func isEmpty(v any) bool {
-	if v == nil {
-		return true
-	}
 	switch x := v.(type) {
+	case nil:
+		return true
 	case string:
 		return x == ""
 	case bool:
 		return !x
 	case O:
 		return false
+	case json.Number:
+		f, err := x.Float64()
+		return err == nil && f == 0
+	case PyFloat:
+		return x == 0
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
 	case reflect.Slice:
 		return rv.Len() == 0
+	case reflect.Map:
+		return false
 	case reflect.Pointer, reflect.Interface:
-		return rv.IsNil()
+		return rv.IsNil() || isEmpty(rv.Elem().Interface())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int() == 0
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return rv.Uint() == 0
+	case reflect.Float32, reflect.Float64:
+		return rv.Float() == 0
 	}
 	return false
 }

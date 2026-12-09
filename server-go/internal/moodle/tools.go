@@ -3,7 +3,6 @@ package moodle
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -61,46 +60,8 @@ func when(iso *string) string {
 	return t.Format("Mon 2006-01-02 15:04") + " (" + relative(float64(t.Unix())-now) + ")"
 }
 
-// lean is Python's _lean: drops None, "", [], False and (as Python compares 0 == False) zero numbers.
-func lean(o core.O) core.O {
-	out := core.O{}
-	for _, kv := range o {
-		if leanEmpty(kv.V) {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
-}
-
-func leanEmpty(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return true
-	case string:
-		return x == ""
-	case bool:
-		return !x
-	case json.Number:
-		f, err := x.Float64()
-		return err == nil && f == 0
-	case int:
-		return x == 0
-	case int64:
-		return x == 0
-	case *int64:
-		return x == nil || *x == 0
-	case *string:
-		return x == nil || *x == ""
-	case []any:
-		return len(x) == 0
-	case []core.O:
-		return len(x) == 0
-	case []string:
-		return len(x) == 0
-	}
-	return false
-}
+// lean is Python's _lean (core.Lean).
+func lean(o core.O) core.O { return core.Lean(o) }
 
 func fileOut(f File) core.O {
 	return lean(core.O{{K: "name", V: f.Name}, {K: "url", V: f.URL}, {K: "mimetype", V: f.Mime}, {K: "size", V: f.Size}, {K: "modified", V: date(f.Modified)}})

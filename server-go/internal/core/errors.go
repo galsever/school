@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -66,27 +67,29 @@ func ToolText(err error) string {
 // WriteJSON writes v as JSON with status.
 func WriteJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(v)
+	w.WriteHeader(status)
+	_, _ = w.Write(bytes.TrimSuffix(b.Bytes(), []byte("\n"))) // no newline, like Starlette
 }
 
 // WriteError answers err as {"error", "detail"}; unknown errors are a logged 500.
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	var ae *APIError
 	if errors.As(err, &ae) {
-		WriteJSON(w, ae.Status, map[string]string{"error": ae.Code, "detail": ae.Detail})
+		WriteJSON(w, ae.Status, O{{"error", ae.Code}, {"detail", ae.Detail}})
 		return
 	}
 	var he HTTPError
 	if errors.As(err, &he) {
 		status, code, detail := he.HTTPStatus()
-		WriteJSON(w, status, map[string]string{"error": code, "detail": detail})
+		WriteJSON(w, status, O{{"error", code}, {"detail", detail}})
 		return
 	}
 	slog.Error("request failed", "path", r.URL.Path, "err", err)
-	WriteJSON(w, 500, map[string]string{"error": "internal", "detail": "Internal Server Error"})
+	WriteJSON(w, 500, O{{"error", "internal"}, {"detail", "Internal Server Error"}})
 }
 
 // H is a handler that returns an error; Handle turns it into an http.Handler.

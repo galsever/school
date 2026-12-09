@@ -51,7 +51,7 @@ func (a *auth) authenticated(r *http.Request) bool {
 func (a *auth) guard(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.authenticated(r) {
-			core.WriteJSON(w, 401, map[string]string{"error": "login_required", "detail": "Login required"})
+			core.WriteJSON(w, 401, core.O{{K: "error", V: "login_required"}, {K: "detail", V: "Login required"}})
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -68,7 +68,7 @@ func (a *auth) routes(mux *http.ServeMux) {
 		state := r.URL.Query().Get("state")
 		c, err := r.Cookie("_oauth2_proxy")
 		if err != nil || c.Value == "" || state == "" || len([]rune(state)) > 64 {
-			core.WriteJSON(w, 400, map[string]string{"error": "error", "detail": "no gate session"})
+			core.WriteJSON(w, 400, core.O{{K: "error", V: "error"}, {K: "detail", V: "no gate session"}})
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
