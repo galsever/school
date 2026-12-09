@@ -114,13 +114,22 @@ func JSONH(f func(r *http.Request) (any, error)) http.Handler {
 	})
 }
 
+// Query is a required query parameter (FastAPI: 400 "name: Field required" when missing).
+func Query(r *http.Request, k string) (string, error) {
+	q := r.URL.Query()
+	if !q.Has(k) {
+		return "", Errf(400, "bad_request", k+": Field required")
+	}
+	return q.Get(k), nil
+}
+
 // ReadBody decodes a JSON object body into a map (FastAPI's `payload: dict = Body(...)`).
 func ReadBody(r *http.Request) (map[string]any, error) {
 	var m map[string]any
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<20))
 	dec.UseNumber()
 	if err := dec.Decode(&m); err != nil || m == nil {
-		return nil, Errf(400, "bad_request", "body: Field required")
+		return nil, Errf(400, "bad_request", ": Field required")
 	}
 	return m, nil
 }
