@@ -2,7 +2,7 @@
 
 Personal school hub for HTL Spengergasse at **https://school.galsever.com** (tailnet only, Pocket ID login): a fast Microsoft Teams client (chats, channels, meeting chats, teams, assignments), the school mail, the WebUntis absences with own reasons per day, the Entschuldigung PDF and attendance per subject (the former excuses app), the school Moodle (courses, files, assignments with hand-in, grades) and the digi4school books (reader, full text search). One MCP endpoint at `/api/mcp` for all of it, plus WebUntis timetable, exams and homework (docs/API.md).
 
-- Server: Python 3.12, FastAPI, httpx. Talks to Microsoft, WebUntis, Moodle and digi4school directly, no browser, no app registration.
+- Server: Python 3.12, FastAPI, httpx (`server/`, live). Go port in `server-go/` (same routes, MCP tools and DATA_DIR, MCP login through mcpkit and Pocket ID), built by `Dockerfile.go`; see *Go server* below. Talks to Microsoft, WebUntis, Moodle and digi4school directly, no browser, no app registration.
 - Website: React 19, TypeScript, Tailwind, shadcn/ui, TanStack Router / Query (same stack as earworm). Contract: [docs/API.md](docs/API.md).
 - Android app: planned, native Kotlin like earworm, same API.
 
@@ -38,7 +38,7 @@ Everything the app keeps is in the `data` volume (`/data`):
 | `digi4school.json`, `digi4school-state.json` | digi4school login (0600), blocked mark |
 | `books/` | downloaded books (`<id>/meta.json`, `p/<n>.svg`, `cover.jpg`) and `books.db` (text, full text index) |
 | `moodle-uploads/` | files on their way into a Moodle submission or publication, removed after an hour |
-| `mcp-token` | bearer token of the MCP endpoint |
+| `mcp-token` | bearer token of the MCP endpoint (the Go server keeps it as legacy token for calbot) |
 | `session-secret`, `app-password` | only used with `APP_AUTH=password` |
 
 ## Microsoft sign-in
@@ -78,3 +78,26 @@ cd web && npm install && npm run dev   # proxies /api to 127.0.0.1:8000
 ```
 
 `npm run build` (in `web/`) must pass before a push. It is the real school account: never test send, reply, turn-in or delete without asking. Reading is safe; for mail use `mail.get_mail(id, mark_read=False)` so nothing gets marked read. How to test the mail view without a browser: [docs/MAIL.md](docs/MAIL.md).
+
+## Go server
+
+`server-go/` is a drop-in replacement of `server/`: same routes and JSON shapes (docs/API.md), same MCP tools (names,
+descriptions, input schemas, answers), same files in `/data`, so a switch and a rollback need no data change.
+
+- Layout: `cmd/school` (main), `internal/core` (config, errors, Python style JSON, tool type, signed links, upload store,
+  PDF text), `internal/app` (routes, app login, canonical host, website, MCP), `internal/teams` (Microsoft login, chats,
+  teams, files, assignments, mail), `internal/prefs`, `internal/absences` (WebUntis, absences, letter, timetable),
+  `internal/moodle`, `internal/books`.
+- MCP at `/api/mcp` through mcpkit: OAuth access tokens of Pocket ID for `MCPKIT_RESOURCE` (default
+  `https://school.galsever.com/api/mcp`), issuer `MCPKIT_ISSUER` (default `https://auth.srino.net`), group `MCPKIT_GROUPS`
+  (default `personal`); the old token in `/data/mcp-token` still works as legacy token (calbot). Read tools are marked
+  read only, writes Write, sends, submits, turn in, votes and removals Destructive.
+- Dependencies are vendored (`server-go/vendor`, mcpkit is in a private repo), so `docker build -f Dockerfile.go .` needs
+  no GitHub token. The image is distroless, runs as uid 1000 like the Python one, `HEALTHCHECK` is `/app/school healthcheck`.
+- Develop: `cd server-go && DATA_DIR=../data APP_AUTH=none SECURE_COOKIES=0 PORT=8000 go run ./cmd/school`; tests
+  `go test ./...` (fakes only, never the real accounts). `internal/app/testdata/python-tools.json` is the Python
+  `tools/list`: `TestToolsMatchPython` checks the Go tools against it.
+- Switch: in `compose.yaml` set `build: {context: ., dockerfile: Dockerfile.go}` (env stays: `APP_AUTH`, `CANONICAL_HOST`;
+  the MCPKIT_* defaults fit). Pocket ID needs an API resource for `https://school.galsever.com/api/mcp` and the MCP
+  route in personal-infra (`apps/school-hub/mcp-route.yaml`) must pass `/.well-known/oauth-protected-resource/api/mcp`
+  too. Rollback: the Python Dockerfile again, `/data` is untouched.

@@ -233,8 +233,8 @@ func TestHelpers(t *testing.T) {
 	if h, s := parseServer("x.webuntis.com/WebUntis/#/basic/login?school=frag"); h != "x.webuntis.com" || s != "frag" {
 		t.Fatal(h, s)
 	}
-	if quote("HTL Spengergasse/ä") != "HTL%20Spengergasse%2F%C3%A4" {
-		t.Fatal(quote("HTL Spengergasse/ä"))
+	if core.Quote("HTL Spengergasse/ä", "") != "HTL%20Spengergasse%2F%C3%A4" {
+		t.Fatal(core.Quote("HTL Spengergasse/ä", ""))
 	}
 	if loginHash(&Login{"a", "b", "c", "d", "x"}) != "cf92326f85f50aa8" {
 		t.Fatal(loginHash(&Login{"a", "b", "c", "d", "x"}))

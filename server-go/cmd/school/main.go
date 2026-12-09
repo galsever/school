@@ -3,6 +3,7 @@ package main
 
 import (
 	"log"
+	_ "time/tzdata" // Europe/Vienna in distroless
 
 	"github.com/galsever/school/server-go/internal/app"
 )

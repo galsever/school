@@ -198,7 +198,7 @@ func (s *session) rpc(ctx context.Context, method string, params any) (any, erro
 		params = core.O{}
 	}
 	body, _ := json.Marshal(core.O{{K: "id", V: fmt.Sprint(s.rpcID)}, {K: "method", V: method}, {K: "params", V: params}, {K: "jsonrpc", V: "2.0"}})
-	req, err := http.NewRequestWithContext(ctx, "POST", s.base+"/jsonrpc.do?school="+quote(s.school), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", s.base+"/jsonrpc.do?school="+core.Quote(s.school, ""), bytes.NewReader(body))
 	if err != nil {
 		return nil, &UntisError{Msg: method + ": InvalidURL"}
 	}
@@ -499,18 +499,4 @@ func pyStr(v any) string {
 		return x
 	}
 	return core.Args{"x": v}.Str("x")
-}
-
-// quote is urllib.parse.quote(s, safe="").
-func quote(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-' || c == '~' {
-			b.WriteByte(c)
-		} else {
-			fmt.Fprintf(&b, "%%%02X", c)
-		}
-	}
-	return b.String()
 }

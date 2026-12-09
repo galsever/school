@@ -3,13 +3,18 @@ module github.com/galsever/school/server-go
 go 1.27.4
 
 require (
-	github.com/agexs-dev/agexs v0.17.63-0.20261208170509-7ae23e4e3ec0 // indirect
+	github.com/agexs-dev/agexs v0.17.63-0.20261208170509-7ae23e4e3ec0
+	github.com/go-pdf/fpdf v0.9.0
+	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
+	github.com/modelcontextprotocol/go-sdk v1.8.0
+	modernc.org/sqlite v1.64.0
+)
+
+require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/go-pdf/fpdf v0.9.0 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/modelcontextprotocol/go-sdk v1.8.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
@@ -22,5 +27,4 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.64.0 // indirect
 )

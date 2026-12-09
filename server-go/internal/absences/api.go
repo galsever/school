@@ -92,15 +92,6 @@ func pyStrOr(v any) string {
 	return pyStr(v)
 }
 
-// clip is s[:n] in characters.
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
-
 // ---- website ----
 
 func (a *Absences) httpDays(r *http.Request) (any, error) {
@@ -138,7 +129,7 @@ func (a *Absences) httpReason(r *http.Request) (any, error) {
 	if !isoRe.MatchString(day) {
 		return nil, bad("Bad date")
 	}
-	if err := a.saveReason(day, clip(pyStrOr(body["reason"]), 2000)); err != nil {
+	if err := a.saveReason(day, core.Clip(pyStrOr(body["reason"]), 2000)); err != nil {
 		return nil, err
 	}
 	return ok, nil
@@ -203,7 +194,7 @@ func (a *Absences) httpSaveGroup(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := clip(strings.TrimSpace(pyStrOr(body["name"])), 40)
+	name := core.Clip(strings.TrimSpace(pyStrOr(body["name"])), 40)
 	list, _ := body["subjects"].([]any)
 	seen := map[string]bool{}
 	var subjects []string
@@ -455,7 +446,7 @@ func (a *Absences) toolSetReason(ctx context.Context, args core.Args) ([]core.Co
 	if !found {
 		return nil, &core.Fail{Msg: "There is no absence on " + date + "."}
 	}
-	reason := clip(strings.TrimSpace(args.Str("reason")), 2000)
+	reason := core.Clip(strings.TrimSpace(args.Str("reason")), 2000)
 	if err := a.saveReason(date, reason); err != nil {
 		return nil, err
 	}
