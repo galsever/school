@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"mime"
 	"net/http"
+	"regexp"
+	"strings"
 )
 
 // APIError is an HTTP error answer {"error": Code, "detail": Detail} (docs/API.md).
@@ -61,7 +64,18 @@ func ToolText(err error) string {
 	if errors.As(err, &ae) {
 		return ae.Detail
 	}
-	return err.Error()
+	return Mask(err.Error())
+}
+
+var (
+	maskURL   = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
+	maskToken = regexp.MustCompile(`[A-Za-z0-9_\-.~+/=%]{24,}`)
+)
+
+// Mask hides addresses (they can carry keys) and long token-like strings in an error text shown to the model.
+func Mask(s string) string {
+	s = maskURL.ReplaceAllString(s, "<url>")
+	return maskToken.ReplaceAllString(s, "<hidden>")
 }
 
 // WriteJSON writes v as JSON with status.
@@ -127,7 +141,12 @@ func Query(r *http.Request, k string) (string, error) {
 }
 
 // ReadBody decodes a JSON object body into a map (FastAPI's `payload: dict = Body(...)`).
+// Only a JSON content type is read (application/json or application/*+json like FastAPI): a plain HTML form cannot
+// post to these routes from another site.
 func ReadBody(r *http.Request) (map[string]any, error) {
+	if !IsJSONType(r.Header.Get("Content-Type")) {
+		return nil, Errf(400, "bad_request", ": Field required")
+	}
 	var m map[string]any
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<20))
 	dec.UseNumber()
@@ -135,4 +154,13 @@ func ReadBody(r *http.Request) (map[string]any, error) {
 		return nil, Errf(400, "bad_request", ": Field required")
 	}
 	return m, nil
+}
+
+// IsJSONType reports whether a Content-Type header is application/json or application/*+json.
+func IsJSONType(ct string) bool {
+	t, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	return t == "application/json" || strings.HasPrefix(t, "application/") && strings.HasSuffix(t, "+json")
 }

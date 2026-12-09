@@ -113,7 +113,8 @@ func newReq(ctx context.Context, method, u string, payload any) (*http.Request, 
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	// httpx encodes spaces; Graph answers 400 to a raw one
+	req, err := http.NewRequestWithContext(ctx, method, strings.ReplaceAll(u, " ", "%20"), rd)
 	if err != nil {
 		return nil, &Upstream{400, "bad url"}
 	}
@@ -602,7 +603,7 @@ func assignmentTarget(raw string) (t *Target) {
 		return nil
 	}
 	var cx M
-	if json.Unmarshal([]byte(ctxs[0]), &cx) != nil {
+	if unmarshal([]byte(ctxs[0]), &cx) != nil {
 		return nil
 	}
 	sub, ok := cx["subEntityId"].(string)
@@ -610,7 +611,7 @@ func assignmentTarget(raw string) (t *Target) {
 		return nil
 	}
 	var se M
-	if json.Unmarshal([]byte(sub), &se) != nil {
+	if unmarshal([]byte(sub), &se) != nil {
 		return nil
 	}
 	cls := arr(obj(se, "config"), "classes")[0].(M)
@@ -719,7 +720,7 @@ func cards(content string) []Card {
 		return []Card{}
 	}
 	var swift M
-	if json.Unmarshal(raw, &swift) != nil {
+	if unmarshal(raw, &swift) != nil {
 		return []Card{}
 	}
 	out := []Card{}
@@ -780,7 +781,7 @@ func files(props M) []File {
 	fl := props["files"]
 	if s, ok := fl.(string); ok {
 		var v any
-		if json.Unmarshal([]byte(s), &v) != nil {
+		if unmarshal([]byte(s), &v) != nil {
 			v = []any{}
 		}
 		fl = v
@@ -1225,7 +1226,7 @@ type Assignment struct {
 	Points       any         `json:"points"`
 	WebURL       any         `json:"webUrl"`
 	Instructions *string     `json:"instructions,omitempty"`
-	Resources    []Resource  `json:"resources,omitempty"`
+	Resources    *[]Resource `json:"resources,omitempty"` // detail only: always sent there, [] when empty
 	Submission   *Submission `json:"submission,omitempty"`
 	CanEdit      *bool       `json:"canEdit,omitempty"`
 	CanUndo      *bool       `json:"canUndo,omitempty"`
@@ -1326,11 +1327,12 @@ func (c *Client) Assignment(ctx context.Context, class, aid string) (*Assignment
 	out := assignment(a, classes)
 	instr := firstStr(obj(a, "instructions")["content"])
 	out.Instructions = &instr
-	out.Resources = []Resource{}
+	res := []Resource{}
 	for _, r := range arr(a, "resources") {
 		rm, _ := r.(M)
-		out.Resources = append(out.Resources, c.resource(rm))
+		res = append(res, c.resource(rm))
 	}
+	out.Resources = &res
 	if len(sl) > 0 {
 		sub, _ := sl[0].(M)
 		if sub != nil {

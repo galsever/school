@@ -7,11 +7,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/galsever/school/server-go/internal/core"
 )
 
 func TestSameBase(t *testing.T) {
@@ -146,5 +150,98 @@ func TestCancelledRequestStillSavesRotatedToken(t *testing.T) {
 	st, _ := os.Stat(s.file)
 	if string(b) != `{"refresh_token":"rt2"}` || st.Mode().Perm() != 0o600 {
 		t.Fatal(string(b), st.Mode())
+	}
+}
+
+func TestMailListEncodesSpaces(t *testing.T) {
+	c, f := newClient(t, func(m, p string, _ map[string]any) (int, any) {
+		if strings.Contains(p, " ") {
+			return 400, map[string]any{"error": map[string]any{"message": "raw space"}}
+		}
+		return 200, map[string]any{"value": []any{}}
+	})
+	for _, unread := range []bool{false, true} {
+		if _, err := c.ListMail(context.Background(), "inbox", "", unread, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := f.list()
+	if !strings.Contains(calls[0].Path, "$orderby=receivedDateTime%20desc") || !strings.Contains(calls[1].Path, "$filter=isRead%20eq%20false") {
+		t.Fatal(calls)
+	}
+	// a raw space anywhere is encoded too
+	r, err := newReq(context.Background(), "GET", "https://h/x?$orderby=a desc", nil)
+	if err != nil || r.URL.RawQuery != "$orderby=a%20desc" {
+		t.Fatal(r.URL, err)
+	}
+}
+
+func TestFullMailAlwaysHasCcAndFiles(t *testing.T) {
+	c, _ := newClient(t, func(m, p string, _ map[string]any) (int, any) {
+		return 200, map[string]any{"id": "m1", "subject": "s", "isRead": true, "body": map[string]any{"contentType": "html", "content": "<p>x</p>"}}
+	})
+	m, err := c.GetMail(context.Background(), "m1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(m)
+	if !strings.Contains(string(b), `"cc":[]`) || !strings.Contains(string(b), `"files":[]`) {
+		t.Fatal(string(b))
+	}
+	s, _ := json.Marshal(summary(M{"id": "x"}))
+	if strings.Contains(string(s), "cc") || strings.Contains(string(s), "files") || strings.Contains(string(s), "html") {
+		t.Fatal(string(s))
+	}
+}
+
+func TestAssignmentDetailAlwaysHasResourcesAndFloatPoints(t *testing.T) {
+	c, _ := newClient(t, func(m, p string, _ map[string]any) (int, any) {
+		switch {
+		case strings.HasPrefix(p, "/edu/classes/c1/assignments/a1?"):
+			return 200, json.RawMessage(`{"id": "a1", "classId": "c1", "displayName": "T", "grading": {"maxPoints": 10.0}}`)
+		case strings.HasPrefix(p, "/edu/"):
+			return 200, map[string]any{"value": []any{}}
+		}
+		return 200, map[string]any{"value": []any{}}
+	})
+	a, err := c.Assignment(context.Background(), "c1", "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(a)
+	if !strings.Contains(string(b), `"resources":[]`) || !strings.Contains(string(b), `"instructions":""`) || !strings.Contains(string(b), `"points":10.0`) {
+		t.Fatal(string(b))
+	}
+	if pyStr(a.Points) != "10.0" {
+		t.Fatal(pyStr(a.Points))
+	}
+	l, _ := json.Marshal(assignment(M{"id": "x"}, nil))
+	if strings.Contains(string(l), "resources") {
+		t.Fatal(string(l))
+	}
+}
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestMediaSandboxed(t *testing.T) {
+	c, _ := newClient(t, func(m, p string, _ map[string]any) (int, any) { return 200, map[string]any{} })
+	c.S.mu.Lock()
+	c.S.skype = &skypeTok{"sk", "https://chat.invalid", timeFar}
+	c.S.mu.Unlock()
+	c.S.HTTP = &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "image/svg+xml")
+		rec.WriteString(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
+		return rec.Result(), nil
+	})}
+	a := &Area{C: c, d: core.Deps{Guard: func(h http.Handler) http.Handler { return h }}}
+	mux := http.NewServeMux()
+	a.Routes(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/media?url="+url.QueryEscape("https://eu-api.asm.skype.com/v1/objects/x/views/imgo"), nil))
+	if w.Code != 200 || w.Header().Get("Content-Security-Policy") != MediaCSP || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
 	}
 }

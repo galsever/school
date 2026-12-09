@@ -505,9 +505,7 @@ func TestRoutes(t *testing.T) {
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
+		req.Header.Set("Content-Type", "application/json")
 		mux.ServeHTTP(rec, req)
 		return rec
 	}
