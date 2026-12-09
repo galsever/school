@@ -923,6 +923,23 @@ func TestUploadsAndSignedLinks(t *testing.T) {
 	if _, _, err := e.m.take([]string{link.UploadID}); err == nil {
 		t.Fatal("taken without bytes")
 	}
+	// name and remove items are Python's str(x): 3 -> "3", true -> "True", 2.50 -> "2.5"
+	for arg, want := range map[any]string{json.Number("3"): "3", true: "True"} {
+		out, err := e.m.uploadLinkTool(ctx, core.Args{"name": arg})
+		var l struct {
+			UploadID string `json:"upload_id"`
+		}
+		if err != nil || json.Unmarshal([]byte(out[0].Text), &l) != nil {
+			t.Fatal(arg, err)
+		}
+		got, _ := os.ReadFile(filepath.Join(e.cfg.Path("moodle-uploads"), l.UploadID+".name"))
+		eq(t, string(got), want)
+	}
+	rm, err := optStrList(core.Args{"remove": []any{json.Number("3"), json.Number("2.50"), true, "x.pdf"}}, "remove", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eq(t, rm, []string{"3", "2.5", "True", "x.pdf"})
 	// PUT the bytes through the signed link
 	u, _ := url.Parse(link.URL)
 	rec := httptest.NewRecorder()
@@ -1160,7 +1177,11 @@ func TestToolArgsStrict(t *testing.T) {
 	}{
 		// M1: uploads as a string must not submit without the file
 		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "uploads": "abc"}, "uploads must be a list, not 'str'"},
-		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "uploads": nil, "finalize": true}, "uploads must be a list, not 'NoneType'"},
+		// null is Python's list(None or []): no uploads (not an error), a string stays one
+		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "uploads": nil}, "nothing to do: give uploads, online_text, replace_files or finalize"},
+		{e.m.publicationChangeTool, core.Args{"cmid": json.Number("9"), "uploads": nil, "remove": nil}, "nothing to do: give uploads or remove"},
+		{e.m.publicationChangeTool, core.Args{"cmid": json.Number("9"), "remove": []any{nil}}, "remove[0] must be a string, not 'NoneType'"},
+		{e.m.publicationChangeTool, core.Args{"cmid": json.Number("9"), "remove": []any{[]any{}}}, "remove[0] must be a string, not 'list'"},
 		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "uploads": []any{json.Number("5")}}, "uploads[0] must be a string, not 'int'"},
 		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "online_text": json.Number("42")}, "online_text must be a string, not 'int'"},
 		{e.m.submitAssignmentTool, core.Args{"assignment_id": n40, "finalize": "false"}, "finalize must be true or false"},
@@ -1177,7 +1198,8 @@ func TestToolArgsStrict(t *testing.T) {
 		{e.m.publicationTool, core.Args{"cmid": nil}, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"},
 		{e.m.courseContentsTool, core.Args{"course_id": nil}, "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"},
 		{e.m.readFileTool, core.Args{"url": nil}, "url must be a string, not 'NoneType'"},
-		{e.m.uploadLinkTool, core.Args{"name": json.Number("3")}, "name must be a string, not 'int'"},
+		{e.m.uploadLinkTool, core.Args{"name": nil}, "name must be a string, not 'NoneType'"},
+		{e.m.uploadLinkTool, core.Args{"name": []any{"a"}}, "name must be a string, not 'list'"},
 		// the Python text for a missing argument stays
 		{e.m.choiceTool, core.Args{}, "choice_tool() missing 1 required positional argument: 'cmid'"},
 	} {

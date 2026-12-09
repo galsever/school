@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,6 +140,28 @@ func TestStrictArgs(t *testing.T) {
 	}
 	if i, err := a.Int("i", 0); i != 42 || err != nil {
 		t.Fatal(i, err)
+	}
+	// no wrapped int64 for 1e300 or 20 digits; "-_1" is no int() literal; "-1_0" is
+	b := args(t, `{"e":1e300,"d":99999999999999999999,"neg":-1e300,"u":"-_1","p":"+_1","pp":"--1","ok":" -1_0 ","max":9223372036854775807}`)
+	for _, k := range []string{"e", "d", "neg", "u", "p", "pp"} {
+		if i, err := b.MustInt(k); !isBad(err) {
+			t.Fatal(k, i, err)
+		}
+	}
+	if i, err := b.MustInt("ok"); i != -10 || err != nil {
+		t.Fatal(i, err)
+	}
+	if i, err := b.MustInt("max"); i != math.MaxInt64 || err != nil {
+		t.Fatal(i, err)
+	}
+	for v, want := range map[string]string{`3`: "3", `2.50`: "2.5", `1e20`: "1e+20", `true`: "True", `"x"`: "x", `123456789012345678901234`: "123456789012345678901234"} {
+		x := args(t, `{"v":`+v+`}`)
+		if got, ok := PyScalarStr(x["v"]); !ok || got != want {
+			t.Fatal(v, got, ok)
+		}
+	}
+	if _, ok := PyScalarStr(nil); ok {
+		t.Fatal("null")
 	}
 }
 

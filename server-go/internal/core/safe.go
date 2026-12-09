@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -72,6 +73,9 @@ func WritePrivate(path string, data []byte) error {
 }
 
 func missingArg(k string) error { return &BadArgs{fmt.Sprintf("missing required argument: '%s'", k)} }
+
+// PyType is Python's type(x).__name__ of a JSON value.
+func PyType(v any) string { return pyType(v) }
 
 func pyType(v any) string {
 	switch v.(type) {
@@ -155,6 +159,33 @@ func (a Args) MustStrList(k string) ([]string, error) {
 	return out, nil
 }
 
+// PyScalarStr is Python's str(x) for a JSON string, number or boolean; ok is false for null, lists and dicts.
+func PyScalarStr(v any) (s string, ok bool) {
+	switch v := v.(type) {
+	case string:
+		return v, true
+	case bool:
+		if v {
+			return "True", true
+		}
+		return "False", true
+	case json.Number:
+		t := v.String()
+		if !strings.ContainsAny(t, ".eE") { // a JSON integer is a Python int, any size
+			if t == "-0" {
+				return "0", true
+			}
+			return t, true
+		}
+		f, err := v.Float64()
+		if err != nil && !math.IsInf(f, 0) {
+			return t, true
+		}
+		return pyFloat(f), true
+	}
+	return "", false
+}
+
 // MustInt is a required integer argument like Python's int(x): BadArgs when missing, null or not a number or
 // integer string (strings are trimmed like int(" 5 ")).
 func (a Args) MustInt(k string) (int, error) {
@@ -178,8 +209,9 @@ func (a Args) OptInt(k string, def int) (int, error) {
 
 func atoiPy(s string) (int, error) {
 	t := strings.TrimSpace(s)
+	digits := strings.TrimLeft(t, "+-") // "-_1" is no int() either
 	i, err := strconv.Atoi(strings.ReplaceAll(t, "_", ""))
-	if err != nil || t == "" || strings.HasPrefix(t, "_") || strings.HasSuffix(t, "_") || strings.Contains(t, "__") {
+	if err != nil || digits == "" || len(t)-len(digits) > 1 || strings.HasPrefix(digits, "_") || strings.HasSuffix(digits, "_") || strings.Contains(digits, "__") {
 		return 0, &BadArgs{fmt.Sprintf("invalid literal for int() with base 10: '%s'", s)}
 	}
 	return i, nil

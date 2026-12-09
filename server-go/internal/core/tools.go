@@ -95,8 +95,12 @@ func (a Args) Int(k string, def int) (int, error) {
 			return int(i), nil
 		}
 		f, err := v.Float64()
-		if err != nil {
+		if err != nil && !math.IsInf(f, 0) {
 			return 0, &BadArgs{fmt.Sprintf("invalid literal for int() with base 10: '%s'", v)}
+		}
+		// 1e300 or a 20 digit integer: no wrapped int64 (Python's int is bigger, no id is)
+		if t := math.Trunc(f); math.IsNaN(t) || t < math.MinInt64 || t >= math.MaxInt64 {
+			return 0, &BadArgs{"Python int too large to convert to C long"}
 		}
 		return int(math.Trunc(f)), nil
 	case string:

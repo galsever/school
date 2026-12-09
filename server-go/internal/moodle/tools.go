@@ -348,9 +348,9 @@ func (m *Moodle) uploadLinkTool(ctx context.Context, a core.Args) ([]core.Conten
 	if err := missing("upload_link_tool", a, "name"); err != nil {
 		return nil, err
 	}
-	name, err := a.MustStr("name")
-	if err != nil {
-		return nil, err
+	name, ok := core.PyScalarStr(a["name"]) // Python: new_upload(str(name))
+	if !ok {
+		return nil, &core.BadArgs{Msg: fmt.Sprintf("name must be a string, not '%s'", core.PyType(a["name"]))}
 	}
 	id, err := m.d.Uploads.New(name)
 	if err != nil {
@@ -360,13 +360,29 @@ func (m *Moodle) uploadLinkTool(ctx context.Context, a core.Args) ([]core.Conten
 	return text(core.PyJSON(core.O{{K: "upload_id", V: id}, {K: "url", V: u}, {K: "how", V: "curl -sS -T <local file> '" + u + "'"}, {K: "valid_minutes", V: linkSeconds / 60}})), nil
 }
 
-// optStrList is an optional list of strings: nil when missing; BadArgs when null, not a list or an item is not a
-// string (a string where a list belongs must never turn into "no files" for a write).
-func optStrList(a core.Args, k string) ([]string, error) {
-	if !a.Has(k) {
+// optStrList is an optional list of strings: nil when missing or null (Python's list(x or [])); BadArgs when
+// not a list (a string where a list belongs must never turn into "no files" for a write) or an item is not a
+// string. pyStr: numbers and booleans in it become Python's str(x) instead.
+func optStrList(a core.Args, k string, pyStr bool) ([]string, error) {
+	if a[k] == nil {
 		return nil, nil
 	}
-	return a.MustStrList(k)
+	l, err := a.MustList(k)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(l))
+	for i, x := range l {
+		s, ok := x.(string)
+		if !ok && pyStr {
+			s, ok = core.PyScalarStr(x)
+		}
+		if !ok {
+			return nil, &core.BadArgs{Msg: fmt.Sprintf("%s[%d] must be a string, not '%s'", k, i, core.PyType(x))}
+		}
+		out[i] = s
+	}
+	return out, nil
 }
 
 // optBool is an optional boolean of a write: false when missing or null; BadArgs for anything but true/false
@@ -461,11 +477,11 @@ func (m *Moodle) publicationChangeTool(ctx context.Context, a core.Args) ([]core
 	if err := missing("publication_change_tool", a, "cmid"); err != nil {
 		return nil, err
 	}
-	uploads, err := optStrList(a, "uploads")
+	uploads, err := optStrList(a, "uploads", false)
 	if err != nil {
 		return nil, err
 	}
-	remove, err := optStrList(a, "remove")
+	remove, err := optStrList(a, "remove", true) // Python: {str(n) for n in remove or []}
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +512,7 @@ func (m *Moodle) submitAssignmentTool(ctx context.Context, a core.Args) ([]core.
 		return nil, err
 	}
 	// arguments first: a wrong type must fail before anything is looked up or saved
-	uploads, err := optStrList(a, "uploads")
+	uploads, err := optStrList(a, "uploads", false)
 	if err != nil {
 		return nil, err
 	}
