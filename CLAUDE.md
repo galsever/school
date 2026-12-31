@@ -11,6 +11,6 @@ Personal school hub at school.galsever.com (HTL Spengergasse): Microsoft Teams c
 - `mail.py` school Outlook (docs/MAIL.md: conversation view, rendering, compose, testing without sending), `prefs.py` own team and channel names and hidden flags (`DATA_DIR/prefs.json`).
 - Website `web/` (Vite, React, shadcn, TanStack). `npm run build` must pass. Message HTML from Teams is untrusted: always through `safeHtml` (DOMPurify). Mail bodies through `mailHtml` (same file, docs/MAIL.md); its `styled` output (sender's CSS kept) goes only into `MailFrame` (sandboxed iframe with CSP in `routes/mail.tsx`), never into the page. Mail writing goes through `/api/mail/compose` (`mail.compose`). Team and channel logic uses `original` (Microsoft's name), display uses `name`.
 - A new route or changed shape goes into docs/API.md in the same commit.
-- Deploy: push to `main`; doco-cd on ghs runs `docker compose up -d --build`. Routing and login live in personal-infra (`apps/school-hub`, `hosts/ghs`).
+- Deploy (cluster since 2026-12-31, a push to `main` alone changes nothing live): push a tag `vX.Y.Z`, wait for the `build` workflow, then set that image tag in personal-infra `apps/school-hub/deployment.yaml` and push. Routing, login and the data volume (ovh-1) live there too.
 - Never test turn-in, send or delete against real classes or chats without asking: it is the real school account.
 - Commits: author `136364956+galsever@users.noreply.github.com`, no co-author lines.
